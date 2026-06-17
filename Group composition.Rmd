@@ -1,0 +1,750 @@
+---
+title: "Group composition"
+author: "Leela Channer"
+date: "2026-06-16"
+output: html_document
+editor_options: 
+  markdown: 
+    wrap: 72
+---
+
+What this script does: 1. extracts IDs, start and end dates from the
+life history database 2. allows us to assign group composition for dates
+of interest 3. assigns mean weight for preceding 30 days for each
+individual in group comp 4. assigns a habituation score based on the
+weighing data 5. looks for some errors in the database
+
+*Things to check.* *Check RESTARTS and name changes. E.g. BM1021
+(formerly BM1019) is duplicated with one birth date and one restart
+date. Need to obtain oestrus/pregnancy data.*
+
+*Things to consider.* *Is weight data consistent across life?
+Habituation \~ age, continuous or categorical?* *Do we want to filter
+habituation by age, e.g. starting from 6 months?*
+
+# Import CSV extracted from database
+
+```{r import CSV extracted from database}
+
+# import life history
+# this is all packs start 2005-April 2026
+# in Excel it was ordered chronologically and had daten column added
+lh <- read.csv("C:/Users/kinyonga/Desktop/All Mongoose Files/Admin/life_history_2005-2026.csv", header=T, stringsAsFactors=F) 
+
+# make lower case
+names(lh)<-tolower(names(lh))
+
+```
+
+# Get individual start and end dates
+
+```{r start end dates}
+
+# start dates
+start.end<-lh[which(lh$start.end=="START" | lh$start.end=="RESTART"),]
+
+start.end<-start.end[start.end$indiv!="UM PUP",] # remove unmarked pups
+start.end<-start.end[start.end$sex!="P",] # remove individuals not assigned a sex
+
+# add "start" prefix to start data
+names(start.end)[c(1:2,9)]<-paste("start.",names(start.end)[c(1:2,9)],sep="")
+
+# end dates
+end<-lh[which(lh$start.end=="STOP" | lh$start.end=="END"),]
+
+# assign each START or RESTART individual its STOP or END date
+# first create dataset and columns
+start.end$end.daten<-NA
+start.end$end.code<-NA
+start.end$end.comment<-NA
+
+# then, for individuals with no end date for a particular pack, assign a high end date
+# (i.e. are still in the population in that pack)
+
+for (i in 1:length(start.end$indiv)) {
+  if (length(end$daten[which(end$indiv==start.end$indiv[i] &
+                             end$pack==start.end$pack[i] &
+                             end$daten>=start.end$start.daten[i])])==0) {
+    start.end$end.daten[i]<-50000 
+
+# otherwise assign end date from first END/STOP record (after start date) for that pack
+  } else { 
+    end.data<-end[which(end$indiv==start.end$indiv[i] &
+                          end$pack==start.end$pack[i] &
+                          end$daten>=start.end$start.daten[i]),]
+    start.end$end.daten[i]<-end.data$daten[end.data$daten==min(end.data$daten)][1] # end daten
+    start.end$end.code[i]<-end.data$code[end.data$daten==min(end.data$daten)][1] # end code
+    start.end$end.comment[i]<-end.data$comment[end.data$daten==min(end.data$daten)][1] # end comment
+
+  }
+}
+
+# get each individuals birth date
+all.indivs<-data.frame(unique(start.end$indiv),stringsAsFactors=FALSE) # list of all individuals in the population
+names(all.indivs)[1]<-"indiv"
+
+# extract their birth dates
+# individual with unknown birth dates not included here
+all.indivs<-merge(all.indivs, start.end[start.end$start.code=="BORN" & 
+                                         start.end$start.end=="START",
+                                       c("start.daten","indiv","pack")],
+                  by="indiv")
+
+names(all.indivs)[2]<-"birth.daten"
+names(all.indivs)[3]<-"birth.pack"
+
+# add birth dates to start and end records
+start.end$birth.daten<-all.indivs$birth.daten[match(start.end$indiv,all.indivs$indiv)] 
+# add birth packs to start and end records
+start.end$birth.pack<-all.indivs$birth.pack[match(start.end$indiv,all.indivs$indiv)] 
+
+# individuals with no known birth date (i.e. immigrants) are given NA
+# change their birth date to 0 so they are assumed to be adults
+start.end$birth.daten<-ifelse(is.na(start.end$birth.daten),0,start.end$birth.daten) 
+
+```
+
+# Get group composition for dates of interest
+
+## Obtain dates of interest
+
+```{r select dates required}
+# for instance, here creating a list of dates of interest
+
+# Nov-Dec 2022
+dates_list <- c(
+  "16/11/2022",
+  "05/12/2022",
+  "11/11/2022",
+  "17/11/2022",
+  "18/11/2022",
+  "21/11/2022",
+  "23/11/2022",
+  "29/11/2022",
+  "30/11/2022",
+  "02/12/2022",
+  "03/12/2022",
+  "05/12/2022",
+  "06/12/2022")
+
+# convert to date format
+dates_posix <- as.Date(dates_list, format = "%d/%m/%Y")
+
+# and then to to daten
+daten_vals  <- as.numeric(dates_posix) + 25569  # converts R date origin (1970) to Excel origin (1900)
+
+sample.dates <- data.frame(
+  sample.event = 1:length(dates_list),
+  date         = dates_list,
+  daten        = daten_vals,
+  pack         = "1B",                          # creates column for pack 1B
+  stringsAsFactors = FALSE)
+
+
+##### ---------------------------------------------------------------------- #####
+##### OR USE DATES FROM A SPECIFIC FILE
+##### ---------------------------------------------------------------------- #####
+
+longterm.dates <- boris_longterm %>%
+  dplyr::select("Observation id", "Observation date", "Observation duration", "Media duration (s)", "Subject", "Behavior", "Behavior type", "Time", "Comment")
+
+# change names of columns
+names(longterm.dates)[c(1, 2, 3, 4, 5, 6, 7, 8, 9)] <- c("observation.id", "daten", "observation.duration", "media.duration", "indiv", "behaviour", "behaviour.type", "time", "comment")
+
+# add sample.event column (unique ID per row)
+longterm.dates$sample.event <- 1:nrow(longterm.dates)
+longterm.dates$pack <- "1B"
+
+# remove duplicates (each indiv appears several times in these dates)
+sample.dates <- longterm.dates[, c("sample.event", "daten", "pack")] %>%
+  distinct(daten, .keep_all = TRUE) %>%
+  mutate(sample.event = 1:n())  # renumber sample events
+
+# convert to numeric date
+sample.dates$date <- as.Date(sample.dates$daten)
+sample.dates$daten <- as.numeric(as.Date(sample.dates$daten)) + 25569
+
+# + 25569 converts from R's date numbering system to Excel's.
+# R counts since 1970-01-01
+# Excel counts since 1899-12-30
+
+# check
+nrow(sample.dates$daten)
+nrow(sample.dates$date)
+```
+
+## Get group comp
+
+```{r group comp}
+
+# create group.comp
+group.comp <- data.frame()
+
+# each row = 1 individual alive on that date
+for (i in 1:nrow(sample.dates)) {
+
+  # Get individuals alive in the pack on that date
+  alive <- start.end$indiv[
+    start.end$pack == sample.dates$pack[i] &
+      start.end$start.daten < sample.dates$daten[i] &
+      start.end$end.daten   >= sample.dates$daten[i]
+  ]
+
+  # if any alive, add to group.comp
+  if (length(alive) > 0) {
+    temp <- data.frame(
+      sample.event = sample.dates$sample.event[i],
+      date         = sample.dates$date[i],
+      daten        = sample.dates$daten[i],
+      pack         = sample.dates$pack[i],
+      indiv        = alive,
+      stringsAsFactors = FALSE
+    )
+
+    group.comp <- rbind(group.comp, temp)
+  }
+}
+
+```
+
+## Fix RESTARTS
+
+``` {r restarts}
+
+# who is alive 
+start.end %>% filter(end.daten == 50000, pack == "1B") %>% select(indiv, pack, start.daten, end.daten)
+
+# these two are the only two in the data base for 1B which are restarts because of name changes
+# changing the names
+start.end$indiv[start.end$indiv == "BM1019"] <- "BM1022"
+start.end$indiv[start.end$indiv == "BM1017"] <- "BM1021"
+
+```
+
+
+## Sex and age
+*To find group size, look at sample.dates object.* 
+*To see IDs of who's in the group, look at group.comp.*
+
+```{r sex and age}
+
+# match sex
+group.comp$sex<-start.end$sex[match(group.comp$indiv,start.end$indiv)]
+
+# match DOB and calculate age
+str(group.comp)
+group.comp$daten<-as.numeric(group.comp$daten) # as numeric
+
+group.comp$dob<-start.end$birth.daten[match(group.comp$indiv,start.end$indiv)]
+group.comp$dob<-as.numeric(group.comp$dob) # as numeric
+
+group.comp$age<-group.comp$daten-group.comp$dob
+group.comp$age_months <- group.comp$age / 30 # this is to get age in approximate months
+
+## match death/em
+group.comp$em.or.death<-start.end$end.daten[match(group.comp$indiv,start.end$indiv)]
+
+
+
+
+#### ----------------------------------------------- ####
+## WHAT ABOUT RESTARTS???
+#### ----------------------------------------------- ####
+
+
+
+
+
+# get the number of individuals in the group at the sample date (group size = individuals >6m)
+for(i in 1:length(sample.dates$sample.event)){
+  sample.dates$group.size[i]<-length(group.comp$indiv # creates a new column (called group.size) within the sample.dates data set, which is comprised of all those listed as indivs in group.comp
+                      [which(group.comp$sample.event==sample.dates$sample.event[i] # does the above for the sample events
+                             & group.comp$age>(365/2))]) # this is all individuals > 6 months old, ie 365 / 2
+}
+
+# final check to remove any duplicate occurrences of indivs on same date
+group.comp <- group.comp %>% distinct(indiv, daten, age, sex, .keep_all = TRUE)
+
+# confirm?
+group.comp %>% count(indiv, daten) %>% filter(n > 1)
+
+```
+
+## Subset to 1B
+
+```{r subset to 1B}
+group.comp.1B<-group.comp[group.comp$pack=="1B",]
+
+print(group.comp.1B)
+
+```
+
+
+## Add pack size
+
+```{r pack size}
+
+ group.comp <- group.comp %>%
+  group_by(date) %>%
+  mutate(pack.size = n()) %>%  # n() counts the number of rows in the group
+  ungroup() # need to ungroup!!
+
+```
+
+
+# Get mean weight for last 30 days
+
+*note: there are some erroneous weight measurements, e.g. extra 0s...*
+*note that the weights do not always change - sometimes because there's
+only one weight in the last 30 days, and NaNs if no weight recorded*
+
+```{r weights}
+
+weights.1B <- read.csv("C:/Users/kinyonga/Desktop/All Mongoose Files/Admin/weights_1B_2005-2026.csv", header=T, stringsAsFactors=F)
+
+# lowercase
+names(weights.1B)<-tolower(names(weights.1B)) 
+
+weights.1B$daten <- as.numeric(weights.1B$daten)
+group.comp$daten <- as.numeric(group.comp$daten)
+
+# group.comp is  made of all the indivs alive on the sample.dates
+for (i in 1:length(group.comp$indiv))
+  { 
+  group.comp$mean.weight[i]<-mean(weights.1B$weight[which(weights.1B$indiv==group.comp$indiv[i] # for each individual in group comp, gets mean weight matches indivs in WEIGHTS with those in GROUP.COMP
+                                  & weights.1B$daten<=group.comp$daten[i] # ditto but then filters for date of interest and before
+                                  & weights.1B$daten>group.comp$daten[i]-30)]) # for 30 days before date of interest, using info in the weights dataset and sending to the relevant date in group.comp, which in turn uses the dates in sample.dates
+}
+
+```
+
+# Habituation weight data
+
+```{r assign boldness score}
+
+# misnamed indivs
+weights.1B$indiv[weights.1B$indiv == "BM1066"] <- "BF1066" 
+weights.1B$indiv[weights.1B$indiv == "BF1O66"] <- "BF1066" 
+weights.1B$indiv[weights.1B$indiv == "BF1O67"] <- "BF1067" 
+weights.1B$indiv[weights.1B$indiv == "BF1O69"] <- "BF1069" 
+weights.1B$indiv[weights.1B$indiv == "BM1O96"] <- "BM1096" 
+weights.1B$indiv[weights.1B$indiv == "BFF1102"] <- "BF1102" 
+weights.1B$indiv[weights.1B$indiv == "BM,1168"] <- "BM1168" 
+weights.1B$indiv[weights.1B$indiv == "BM1020"] <- "BF1020" 
+weights.1B$indiv[weights.1B$indiv == "BM1019"] <- "BM1022"
+weights.1B$indiv[weights.1B$indiv == "BM1017"] <- "BM1021"
+
+# to remove specific individual:
+weights.1B <- weights.1B[weights.1B$indiv != "BM999", ] # has no end date
+
+# some indivs have more weights listed than weighing opps (ie dates)
+# some may have been weighed twice on one day by mistake
+# so need to only look at first weight/session
+
+# remove duplicate entries for individuals on the same date
+weights.unique <- weights.1B[!duplicated(weights.1B[, c("indiv", "daten")]), ] # the ! removes duplicates
+any(duplicated(weights.unique[, c("indiv", "daten")]))  # should be FALSE if no duplicates left
+
+# total weighing events across lifespan
+weigh.events <- as.data.frame(table(weights.unique$indiv)) # creates a new dataframe
+names(weigh.events) <- c("indiv", "total.weigh.events") # two columns, with ID and number of weighings per individual
+
+# adds birth and em/death for each individual 
+# NEED TO CHECK RESTARTS & NAMES THOUGH!
+weigh.events$start.dates<-start.end$birth.daten[match(weigh.events$indiv, start.end$indiv)] # add dob
+weigh.events$end.dates<-start.end$end.daten[match(weigh.events$indiv, start.end$indiv)] # add dod/emm
+
+# some NAs in birth date are messing things up - check who and why
+sum(is.na(weigh.events$start.dates))
+print(weigh.events[is.na(weigh.events$start.dates), c("indiv", "start.dates", "end.dates")])
+
+# now need to see how many of the unique weighing dates occur within an individual's life
+# make a list of the unique dates from original weight data
+unique.weigh.dates <- sort(unique(weights.1B$daten)) 
+
+for (i in 1:nrow(weigh.events)) {
+  weigh.events$total.opportunities[i] <- length(unique.weigh.dates[unique.weigh.dates >= weigh.events$start.dates[i] &
+                                                                     unique.weigh.dates <= weigh.events$end.dates[i]])
+}
+
+# get rid of NAs
+# weigh.events.clean <- na.omit(weigh.events[, c("start.dates", "end.dates", "indiv", "total.weigh.events")])
+
+# create a column to show proportion of weighing events each individual had
+weigh.events$prop.weighed <- weigh.events$total.weigh.events / weigh.events$total.opportunities
+
+# we don't want anyone who is above 1 or below 0
+# ie weighed more often than possible or less than possible
+print(weigh.events$prop.weighed > 1)
+print(weigh.events$prop.weighed < 0)
+
+# view which indivs are the issues
+weigh.events$indiv[weigh.events$prop.weighed > 1] # here it's BM1068
+weigh.events$indiv[weigh.events$prop.weighed < 0]
+
+# diagnose the issue
+print(weigh.events[weigh.events$prop.weighed > 1, c("indiv", "total.weigh.events", "total.opportunities", "start.dates", "end.dates")])
+# BM1068 died Aug 2025 but weight data has somehow incorrectly been recorded for it since
+
+# trim weight opportunities to end at death date
+weights.unique <- weights.unique %>%
+  filter(!(indiv == "BM1068" & daten > 45881))
+
+# now re-run from weigh.events <- as.data.frame(table(weights.unique$indiv))
+# up to print(weigh.events...)
+
+# merge in columns
+group.comp$prop.weighed<-weigh.events$prop.weighed[match(group.comp$indiv, weigh.events$indiv)]
+group.comp$weigh.successes<-weigh.events$total.weigh.events[match(group.comp$indiv, weigh.events$indiv)]
+group.comp$weigh.opps<-weigh.events$total.opportunities[match(group.comp$indiv, weigh.events$indiv)]
+group.comp$weigh.fails <- group.comp$weigh.opps - group.comp$weigh.successes
+
+
+```
+
+## Early life habituation data
+
+*Based on weighing opps in first 6 months of life.*
+
+```{r early life boldness}
+
+# 6 month cutoff in days
+six.months <- 182
+
+# or first year 
+one.year <- 365
+
+# already added start and end dates to weigh.events above
+# then create a 6-month cap: earliest of birth + 182 days, or actual end date if earlier
+weigh.events$end.dates.earlylife <- pmin(weigh.events$start.dates + six.months, 
+                                  weigh.events$end.dates, 
+                                  na.rm = TRUE)
+
+# for one year
+weigh.events$end.dates.earlylife1yr <- pmin(weigh.events$start.dates + one.year, 
+                                         weigh.events$end.dates, 
+                                         na.rm = TRUE)
+
+# count successes within first 6 months only
+for (i in 1:nrow(weigh.events)) {
+  weigh.events$total.weigh.events.earlylife[i] <- sum(
+    weights.unique$indiv == weigh.events$indiv[i] &
+      weights.unique$daten >= weigh.events$start.dates[i] &
+      weights.unique$daten <= weigh.events$end.dates.earlylife[i])
+  }
+
+# successes for first year
+for (i in 1:nrow(weigh.events)) {
+  weigh.events$total.weigh.events.earlylife1yr[i] <- sum(
+    weights.unique$indiv == weigh.events$indiv[i] &
+      weights.unique$daten >= weigh.events$start.dates[i] &
+      weights.unique$daten <= weigh.events$end.dates.earlylife1yr[i],
+    na.rm = TRUE)
+}
+
+# count OPPORTUNITIES within first 6 months only
+for (i in 1:nrow(weigh.events)) {
+  weigh.events$total.opportunities.earlylife[i] <- length(
+    unique.weigh.dates[unique.weigh.dates >= weigh.events$start.dates[i] &
+                         unique.weigh.dates <= weigh.events$end.dates.earlylife[i]])
+  }
+
+# opportunities for first year
+for (i in 1:nrow(weigh.events)) {
+  weigh.events$total.opportunities.earlylife1yr[i] <- length(
+    unique.weigh.dates[unique.weigh.dates >= weigh.events$start.dates[i] &
+                         unique.weigh.dates <= weigh.events$end.dates.earlylife1yr[i]])
+}
+
+# get proportions 
+weigh.events$prop.weighed.earlylife <- weigh.events$total.weigh.events.earlylife / weigh.events$total.opportunities.earlylife
+
+# for first year 
+weigh.events$prop.weighed.earlylife1yr <- weigh.events$total.weigh.events.earlylife1yr / weigh.events$total.opportunities.earlylife1yr
+
+# match according to indiv to put in group.comp
+group.comp$prop.weighed.earlylife     <- weigh.events$prop.weighed.earlylife[match(group.comp$indiv, weigh.events$indiv)]
+group.comp$weigh.successes.earlylife  <- weigh.events$total.weigh.events.earlylife[match(group.comp$indiv, weigh.events$indiv)]
+group.comp$weigh.opps.earlylife       <- weigh.events$total.opportunities.earlylife[match(group.comp$indiv, weigh.events$indiv)]
+group.comp$weigh.fails.earlylife      <- group.comp$weigh.opps.earlylife - group.comp$weigh.successes.earlylife
+
+# for first year 
+group.comp$prop.weighed.earlylife1yr     <- weigh.events$prop.weighed.earlylife1yr[match(group.comp$indiv, weigh.events$indiv)]
+group.comp$weigh.successes.earlylife1yr  <- weigh.events$total.weigh.events.earlylife1yr[match(group.comp$indiv, weigh.events$indiv)]
+group.comp$weigh.opps.earlylife1yr       <- weigh.events$total.opportunities.earlylife1yr[match(group.comp$indiv, weigh.events$indiv)]
+group.comp$weigh.fails.earlylife1yr      <- group.comp$weigh.opps.earlylife1yr - group.comp$weigh.successes.earlylife1yr
+
+```
+
+# Babysitting score
+
+## Babysitting across all date opportunities
+
+```{r babysitting dates}
+
+babysit <- read.csv("C:/Users/kinyonga/Desktop/Leela/Long and short-term cleaning/babysitting_2005-2026.csv", header=T, stringsAsFactors=F) 
+names(babysit)<-tolower(names(babysit)) # makes lowercase
+
+# remove duplicate entries for individuals on the same date
+babysit.unique <- babysit[!duplicated(babysit[, c("bs", "daten")]), ] # the ! removes duplicates
+any(duplicated(babysit.unique[, c("bs", "daten")]))  # should be FALSE if no duplicates left
+
+# total babysitting events across lifespan
+bs.events <- as.data.frame(table(babysit.unique$bs)) # creates a new dataframe
+names(bs.events) <- c("bs", "total.bs.events") # two columns, with number of babysittings per individual
+
+# adds birth and em/death for each individual (NEED TO CHECK RESTARTS & NAMES THOUGH)
+bs.events$start.dates<-start.end$birth.daten[match(bs.events$bs,start.end$indiv)] # add dob
+bs.events$end.dates<-start.end$end.daten[match(bs.events$bs,start.end$indiv)] # add dod/emm
+
+# now need to see how many of the unique dates occur within an individual's life
+# a list of unique weigh dates
+unique.bs.dates <- sort(unique(babysit$daten)) # makes a list of the unique dates from original weight data
+
+for (i in 1:nrow(bs.events)) {
+  bs.events$total.opportunities[i] <- length(unique.bs.dates[unique.bs.dates >= bs.events$start.dates[i] &
+                                                            unique.bs.dates <= bs.events$end.dates[i]])}
+
+bs.events_clean <- na.omit(bs.events[, c("start.dates", "end.dates", "bs", "total.bs.events" )])
+
+# creates a column to show proportion of weighing events each individual had
+bs.events$prop.babysat <- bs.events$total.bs.events / bs.events$total.opportunities
+bs.events$prop.babysat > 1 # hm we need to remove BM143, had 0 opps so is returning inf
+# fyi bs.events$prop.babysat[bs.events$prop.babysat > 1] shows the results
+print(bs.events$prop.babysat < 0)
+
+bs.events <- bs.events[-202, ] # removes row 202
+
+## assign 0 if NA opportunities
+bs.events$total.opportunities[is.na(bs.events$total.opportunities)] <- 0
+
+group.comp$prop.bs.help.dates<-bs.events$prop.babysat[match(group.comp$indiv, bs.events$bs)]
+group.comp$bs.successes.dates<-bs.events$total.bs.events[match(group.comp$indiv, bs.events$bs)]
+group.comp$bs.opps.dates<-bs.events$total.opportunities[match(group.comp$indiv, bs.events$bs)]
+
+```
+
+## Babysitting across all litter opportunities
+
+```{r babysitting litters}
+
+# pulls over unique babysitter-litter combos from the original babysitting data
+unique.bs.litters <- unique(babysit[, c("bs", "litter.code")])
+
+# counts how many unique litters each individual ever babysat
+bslitters <- as.data.frame(table(unique.bs.litters$bs)) # makes a new dataframe with unique babysitters
+names(bslitters) <- c("indiv", "litters.babysat") # adds the litters
+
+# brings over the first date for each litter
+babysit.dates <- babysit[!duplicated(babysit$litter.code), c("litter.code", "daten")]
+
+# adds birth and em/death for each individual (NEED TO CHECK RESTARTS & NAMES THOUGH)
+bslitters$start.date<-start.end$birth.daten[match(bslitters$indiv, start.end$indiv)]
+bslitters$end.date<-start.end$end.daten[match(bslitters$indiv, start.end$indiv)]
+
+# total opportunities = total number of litters
+for (i in 1:nrow(bslitters)) {
+  if (is.na(bslitters$start.date[i]) | is.na(bslitters$end.date[i])) {
+    bslitters$total.opps[i] <- NA # this NA can also be changed to 0 if I don't want NAs
+  } else {
+    bslitters$total.opps[i] <- length(babysit.dates$litter.code[
+      babysit.dates$daten >= (bslitters$start.date[i] + 365) &
+        babysit.dates$daten <= bslitters$end.date[i]])
+  }
+}
+
+## assign 0 if NA opportunities
+bslitters$total.opps[is.na(bslitters$total.opps)] <- 0
+
+# creates a column to show proportion of babysitting events each individual engaged in
+bslitters$prop.litters.babysat <- bslitters$litters.babysat / bslitters$total.opps
+
+# merging total proportion of litters babysat, bs successes, bs opps/trials
+group.comp$prop.bs.help.litters<-bslitters$prop.litters.babysat[match(group.comp$indiv,bslitters$indiv)]
+group.comp$bs.successes.litters<-bslitters$litters.babysat[match(group.comp$indiv,bslitters$indiv)]
+group.comp$bs.opps.litters<-bslitters$total.opps[match(group.comp$indiv,bslitters$indiv)]
+
+```
+
+# Escorting score
+
+This looks at escorting in individuals \> 12 months, cf Sanderson et al
+2015.
+
+## Escorting across all date opportunities
+
+```{r escorting dates}
+escort <- read.csv("C:/Users/kinyonga/Desktop/Leela/Long and short-term cleaning/escorting_2005-2026.csv", header=T, stringsAsFactors=F) 
+names(escort)<-tolower(names(escort)) # makes lowercase
+
+# remove duplicate entries for individuals on the same date
+escort.unique <- escort[!duplicated(escort[, c("escort", "daten")]), ] # the ! removes duplicates
+any(duplicated(escort.unique[, c("escort", "daten")]))  # should be FALSE if no duplicates left
+
+# total escorting events across lifespan
+esc.events <- as.data.frame(table(escort.unique$escort)) # creates a new dataframe
+names(esc.events) <- c("escort", "total.esc.events") # two columns, with number of escortings per individual
+
+# adds birth and em/death for each individual (NEED TO CHECK RESTARTS & NAMES THOUGH)
+esc.events$start.dates<-start.end$birth.daten[match(esc.events$escort,start.end$indiv)] # add dob
+esc.events$end.dates<-start.end$end.daten[match(esc.events$escort,start.end$indiv)] # add dod/emm
+
+# now need to see how many of the unique dates occur within an individual's life
+unique.esc.dates <- sort(unique(escort$daten)) # makes a list of the unique dates from original esc data
+
+for (i in 1:nrow(esc.events)) {
+  esc.events$total.opportunities[i] <- length(unique.esc.dates[
+                                                            unique.esc.dates >= esc.events$start.dates[i] &
+                                                            unique.esc.dates <= esc.events$end.dates[i]])
+}
+
+esc.events <- na.omit(esc.events[, c("start.dates", "end.dates", "escort", "total.esc.events", "total.opportunities" )])
+
+## assign 0 if NA opportunities
+esc.events$total.opportunities[is.na(esc.events$total.opportunities)] <- 0
+
+# creates a column to show proportion of escorting events each individual had
+esc.events$prop.escorted <- esc.events$total.esc.events / esc.events$total.opportunities
+
+#removing BM111 as start daten = 0
+esc.events <- subset(esc.events, escort != "BM111")
+
+# checking all within the range of a proportion
+esc.events$prop.escorted > 1
+# fyi esc.events$prop.escorted[esc.events$prop.escorted > 1] # shows the results
+print(esc.events$prop.escorted < 0)
+
+group.comp$prop.esc.help.dates<-esc.events$prop.escorted[match(group.comp$indiv, esc.events$escort)]
+group.comp$esc.successes.dates<-esc.events$total.esc.events[match(group.comp$indiv, esc.events$escort)]
+group.comp$esc.opps.dates<-esc.events$total.opportunities[match(group.comp$indiv, esc.events$escort)]
+
+```
+
+## Escorting across all litter opportunities
+
+```{r escorting litters}
+# pulls over unique escort-litter combos from the original pupassoc dataset
+escort.litters <- unique(escort[, c("escort", "litter")])
+
+# counts how many unique litters each individual ever escorted
+escortlitters <- as.data.frame(table(escort.litters$escort)) # makes a new dataframe with unique escorts
+names(escortlitters) <- c("indiv", "litters.escorted") # adds the litters
+
+# brings over the first date for each litter, deleting duplicates
+litter.dates <- escort[!duplicated(escort$litter), c("litter", "daten")]
+
+# adds birth and em/death for each individual (NEED TO CHECK RESTARTS & NAMES THOUGH)
+escortlitters$start.date<-start.end$birth.daten[match(escortlitters$indiv, start.end$indiv)]
+escortlitters$end.date<-start.end$end.daten[match(escortlitters$indiv, start.end$indiv)]
+
+# total opportunities = total number of litters
+for (i in 1:nrow(escortlitters)) {
+  if (is.na(escortlitters$start.date[i]) | is.na(escortlitters$end.date[i])) { # is.na checks for NAs
+    escortlitters$total.opps[i] <- NA # this NA can also be changed to 0 if I don't want NAs
+  } else {
+    escortlitters$total.opps[i] <- length(litter.dates$litter[
+      litter.dates$daten >= (escortlitters$start.date[i] + 365) & # this filters to indivs 9 months old
+        litter.dates$daten <= escortlitters$end.date[i]])
+  }
+} # had to add in the NA protection (thanks chatgpt...) because it was resulting in an error message
+
+# these two lines show where the problem is - seemingly some indivs missing start/ends
+which(is.na(escortlitters$start.date) | is.na(escortlitters$end.date))
+escortlitters[which(is.na(escortlitters$start.date) | is.na(escortlitters$end.date)), ]
+
+## assign 0 if NA opportunities
+escortlitters$total.opps[is.na(escortlitters$total.opps)] <- 0
+escortlitters$litters.escorted[is.na(escortlitters$litters.escorted)] <- 0
+
+# creates a column to show proportion of escorting events each individual had
+escortlitters$prop.litters.escorted <- escortlitters$litters.escorted / escortlitters$total.opps
+
+# merging total proportion of litters escorted, escorting successes, escorting opps/trials
+group.comp$prop.esc.help<-escortlitters$prop.litters.escorted[match(group.comp$indiv,escortlitters$indiv)]
+group.comp$esc.successes<-escortlitters$litters.escorted[match(group.comp$indiv,escortlitters$indiv)]
+group.comp$esc.opps.litters<-escortlitters$total.opps[match(group.comp$indiv,escortlitters$indiv)]
+
+```
+
+# Combined helping score
+
+```{r helping score}
+
+## assign 0 if NA opportunities
+# bs.opps.dates bs.opps.litters esc.opps.dates esc.opps
+group.comp$bs.opps.dates[is.na(group.comp$bs.opps.dates)] <- 0
+group.comp$bs.opps.litters[is.na(group.comp$bs.opps.litters)] <- 0
+group.comp$esc.opps.dates[is.na(group.comp$esc.opps.dates)] <- 0
+group.comp$esc.opps.litters[is.na(group.comp$esc.opps.litters)] <- 0
+
+# need to also assign 0 if had the opportunity to help but did not do so
+# opps.dates > 0 which filtres for indivs which did have the opportunity
+group.comp$prop.esc.help.dates[is.na(group.comp$prop.esc.help.dates)] <- 0
+group.comp$prop.bs.help.dates[is.na(group.comp$prop.bs.help.dates)] <- 0
+
+
+# combines escorting score and babysitting score to get mean helping 
+group.comp$helping <- (group.comp$prop.esc.help.dates + group.comp$prop.bs.help.dates) / 2 # helped on given days
+group.comp$helping.litters <- (group.comp$prop.esc.help + group.comp$prop.bs.help.litters) / 2 # helped for given litters
+
+```
+
+# Grooming score
+
+```{r grooming score}
+
+# load grooming data
+groom <- read.csv("Mongooses/data files 2025/grooming data all dates.csv", header = TRUE, stringsAsFactors = FALSE)
+
+# add start, end and age to original dataset
+groom$start.dates <- start.end$birth.daten[match(groom$indiv, start.end$indiv)]
+groom$end.dates <- start.end$end.daten[match(groom$indiv, start.end$indiv)]
+groom$age <- groom$daten - groom$start.dates
+groom$sex <- group.comp$sex[match(groom$indiv, group.comp$indiv)]
+
+# now need to see how many of the unique dates occur within an individual's life
+
+unique.esc.dates <- sort(unique(escort$daten)) # makes a list of the unique dates from original esc data
+
+for (i in 1:nrow(esc.events)) {
+  esc.events$total.opportunities[i] <- length(unique.dates[unique.esc.dates >= esc.events$start.dates[i] &
+                                                             unique.esc.dates <= esc.events$end.dates[i]])
+}
+
+# filter to only scans where individual was present
+groom.present <- groom[groom$present == "1", ]
+
+# remove duplicates per session per individual
+groom.present.unique <- groom.present[!duplicated(groom.present[, c("indiv", "daten", "scan")]), ]
+
+# get the number of times (scans) an individual engaged in grooming (i.e. number of times grooming == 1)
+groom.events <- as.data.frame(table(groom.present$indiv[groom.present$grooming == 1]))
+names(groom.events) <- c("indiv", "total.grooming.events")
+
+# get the number of times an individual was present (i.e. present == 1 for a scan)
+groom.opps <- as.data.frame(table(groom$indiv[groom$present == 1]))
+names(groom.opps) <- c("indiv", "total.opportunities")
+
+# great grooming total opportunities, i.e. grooming / present
+groom.events$total.opportunities <- groom.opps$total.opportunities[match(groom.events$indiv, groom.opps$indiv)]
+
+# add birth and end dates
+groom.events$start.dates <- start.end$birth.daten[match(groom.events$indiv, start.end$indiv)]
+groom.events$end.dates <- start.end$end.daten[match(groom.events$indiv, start.end$indiv)]
+
+# groom.events$prop.grooming should be events/opps
+groom.events$prop.groomed <- groom.events$total.grooming.events / groom.events$total.opportunities
+
+# shouldn't be any proportions >1 or <0
+groom.events$prop.groomed > 1  # gives true or false
+groom.events$prop.groomed < 0  # 
+
+groom.events$prop.groomed[groom.events$prop.groomed > 1]  # shows the results
+groom.events$prop.groomed[groom.events$prop.groomed < 0]
+
+# add to group.comp
+group.comp$groom.score <- groom.events$prop.groomed[match(group.comp$indiv, groom.events$indiv)]
+group.comp$total.grooming.events <- groom.events$total.grooming.events[match(group.comp$indiv, groom.events$indiv)]
+group.comp$total.groom.opps <- groom.events$total.opportunities[match(group.comp$indiv, groom.events$indiv)]
+
+```

@@ -1,0 +1,912 @@
+---
+title: "Cleaning in the long term according to climatic variables"
+author: "Leela Channer"
+date_created: "12/06/2026"
+output: html_notebook
+required: Group composition.Rmd
+---
+
+# Importing libraries needed
+
+```{r run libraries}
+
+library(knitr)
+library(dplyr)
+library(ggplot2)
+library(tidyverse)
+library(lme4)
+library(nasapower)
+library(glmmTMB)
+library(ggeffects)
+
+```
+
+
+# Importing and merging the BORIS CSV files
+
+```{r importing and merging boris}
+
+# get list of TSV files
+file_list <- list.files(path = "C:/Users/kinyonga/Desktop/BORIS exports/backup BORIS longterm cleaning/BORIS files/copied together",                          pattern = "*.tsv", 
+                        full.names = TRUE)
+
+boris_longterm <- file_list %>%
+  lapply(function(file) {
+    read_tsv(file, col_types = cols(.default = "c"))
+  }) %>%
+  bind_rows() %>%
+  mutate(`Media duration (s)` = suppressWarnings(as.numeric(`Media duration (s)`)),
+    FPS = suppressWarnings(as.numeric(FPS)))
+
+# saves the dataset to R (to the working directory as path not specified) - then can download to laptop
+write.csv(boris_longterm, "boris_longterm.csv", row.names = FALSE)
+
+```
+
+# Tidying up columns and date formats
+
+```{r tidying up columns and dates}
+
+# keep specific columns only - same as with the eggs data
+longterm_data <- boris_longterm %>%
+  dplyr::select("Observation id", "Observation date", "Observation duration", "Media duration (s)", "Subject", "Behavior", "Behavior type", "Time", "Comment")
+
+# change names of columns
+names(longterm_data)[c(1, 2, 3, 4, 5, 6, 7, 8, 9)] <- c("observation.id", "daten", "observation.duration", "media.duration", "indiv", "behaviour", "behaviour.type", "time", "comment")
+
+# data format
+# first to date-time
+longterm_data$daten <- as.POSIXct(longterm_data$daten, format = "%Y-%m-%d %H:%M:%OS")
+
+# then date
+longterm_data$daten <- as.Date(longterm_data$daten)
+
+# then daten
+longterm_data <- longterm_data %>%
+  mutate(daten = as.numeric(as.Date(daten)) + 25569)
+
+# rename incorrect individual
+longterm_data$indiv[longterm_data$indiv == "BM118"] <- "BM1118"
+
+```
+
+# Obtaining on-off durations for each individual
+
+```{r on-off durations}
+
+longterm_boris_onoff <- longterm_data[longterm_data$behaviour == "On/Off", ] # filter just the On/Off behaviour
+indivs <- unique(longterm_boris_onoff$indiv) # get a list of unique indivs
+
+# make as numeric
+longterm_boris_onoff$observation.duration <- as.numeric(longterm_boris_onoff$observation.duration)
+longterm_boris_onoff$media.duration <- as.numeric(longterm_boris_onoff$media.duration)
+longterm_boris_onoff$time <- as.numeric(longterm_boris_onoff$time)
+
+# create an empty data frame called results_longterm
+results_longterm <- data.frame(indiv = character(),
+                      observation.id = character(),
+                      total.duration = numeric(),
+                      stringsAsFactors = FALSE)
+
+for (s in indivs) { # loop over indivs
+  sub_s <- longterm_boris_onoff[longterm_boris_onoff$indiv == s, ]   # Subset for a given indiv
+  obs_ids <- unique(sub_s$observation.id) # Get all observations for a given indiv
+  
+  for (o in obs_ids) {   # loop over each observation
+    sub_obs <- sub_s[sub_s$observation.id == o, ] # subset for this observation
+    sub_obs <- sub_obs[order(sub_obs$time), ]   # sort by time (in seconds)
+    
+    on_times  <- sub_obs$time[seq(1, nrow(sub_obs), by = 2)]     # pair alternating On–Off lines
+    off_times <- sub_obs$time[seq(2, nrow(sub_obs), by = 2)]
+    
+    n <- min(length(on_times), length(off_times))
+    duration <- sum(off_times[1:n] - on_times[1:n])     # calculate duration PER OBSERVATION
+    
+    # add to to the results_longterm dataframe
+    results_longterm <- rbind(results_longterm,
+                     data.frame(indiv = s,
+                                observation.id = o,
+                                total.duration = duration,
+                                stringsAsFactors = FALSE))
+  }
+  }
+
+# include daten in the results from the longterm_data boris file
+# otherwise R doesn't know what to match up and creates totals per indiv rather than observation
+results_longterm <- merge(results_longterm,
+                 unique(longterm_data[, c("indiv", "observation.id", "daten", "observation.duration")]),
+                 by = c("indiv", "observation.id"),
+                 all.x = TRUE)
+
+```
+
+
+# Bringing in life history data and merging
+
+```{r merging life history info}
+
+# bring in age and sex for each individual on each date (obvs sex doesn't change) 
+# this comes from the Group composition.Rmd
+
+# make sure date formats are the same first, and that they overlap appropriately
+class(group.comp$daten)
+class(results_longterm$daten)
+head(group.comp$daten)
+head(results_longterm$daten)
+
+# merge group.comp and results_longterm (ie BORIS export data)
+# put group.comp on the left so it left joins it, ie keeping all group.comp columns
+longterm_merge <- merge(x = group.comp[ ,c("indiv", "age", "sex", "daten")],
+                 y = results_longterm,
+                 by = c("indiv", "daten"), all.x=TRUE) # merge on both indiv and daten otherwise causes chaos
+
+# all.x=FALSE or all.y=FALSE rather than =TRUE only keeps matching pairs 
+# x = dataset you're left joining into
+# y = the dataset that's being brought in
+# all.y=TRUE keeps all BORIS obs even if they don't match, instead of dropping them 
+# but we want all.x=TRUE, to keep individuals who didn't engage in cleaning, so they can be given zero
+# all.y=TRUE isn't necessary as it's the same dates in both files regardless 
+
+# rename columns
+names(longterm_merge)[names(longterm_merge) == "total.duration"] <- "indiv.dur.per.session"
+
+```
+
+## Match up BORIS dates with group.comp dates
+*So get the list of unique dates from the BORIS files and use as the sample.dates for group.comp.*
+
+```{r dates for group.comp}
+
+longterm.dates <- boris_longterm %>%
+  dplyr::select("Observation id", "Observation date", "Observation duration", "Media duration (s)", "Subject", "Behavior", "Behavior type", "Time", "Comment")
+
+# change names of columns
+names(longterm.dates)[c(1, 2, 3, 4, 5, 6, 7, 8, 9)] <- c("observation.id", "daten", "observation.duration", "media.duration", "indiv", "behaviour", "behaviour.type", "time", "comment")
+
+# add sample.event column (unique ID per row)
+longterm.dates$sample.event <- 1:nrow(longterm.dates)
+longterm.dates$pack <- "1B"
+
+# remove duplicates (each indiv appears several times in these dates)
+sample.dates <- longterm.dates[, c("sample.event", "daten", "pack")] %>%
+  distinct(daten, .keep_all = TRUE) %>%
+  mutate(sample.event = 1:n())  # renumber sample events
+
+# check
+nrow(sample.dates)
+sum(duplicated(sample.dates$daten)) 
+
+# now go to group.comp and replace sample dates, rerun and return
+
+```
+
+## Sort out sessions and empty dates
+*This is to obtain individuals present for each opportunity and to make sure there are no empty or duplicate cells.*
+
+```{r sessions and dates}
+
+# remove dates with no observations 
+longterm_obs_dates <- unique(longterm_merge$daten[!is.na(longterm_merge$observation.id)])
+
+# get a list of unique obs.ids (keeping date, obs id, session duration, treatment) 
+longterm_unique_sessions <- unique(longterm_merge[!is.na(longterm_merge$observation.id), 
+                                  c("daten", "observation.id", "observation.duration")])
+
+# keep only sessions with duration 0 or more
+# this removes any export mistakes (cleaning < 0 is not cleaning)
+longterm_unique_sessions <- longterm_unique_sessions[longterm_unique_sessions$observation.duration > 0, ]
+
+# get a list of all individuals present on each date
+individuals_per_date <- unique(longterm_merge[longterm_merge$daten %in% longterm_obs_dates, 
+                                       c("indiv", "daten", "age", "sex")])
+
+# get group comp per session - ie create all possible combinations of individuals x sessions
+# merge individuals with sessions by date
+all_combinations  <- merge(individuals_per_date, 
+                          longterm_unique_sessions, 
+                          by = "daten", 
+                          all = FALSE)  # only keep dates where there is a session and indivs are present
+
+# bring in cleaning durations from longterm_merge
+cleaning_longterm <- merge(all_combinations,
+                           longterm_merge[, c("indiv", "daten", "observation.id", "indiv.dur.per.session")],
+                           by = c("indiv", "daten", "observation.id"),
+                           all.x = TRUE)  
+# all.x=TRUE keeps all combinations, fills non-cleaners with NA
+
+```
+
+
+# Calculate cleaning engagement and duration
+*This is whether you engaged in a given session or not and the proportion of sessions engaged in on a given day, and how long for.*
+
+```{r successes and failures}
+
+# replace NAs with 0 (individual present but didn't clean)
+cleaning_longterm$indiv.dur.per.session[is.na(cleaning_longterm$indiv.dur.per.session)] <- 0
+
+# calculate engagement (1 = cleaned, 0 = did not clean)
+cleaning_longterm$engagement <- ifelse(cleaning_longterm$indiv.dur.per.session > 0, 1, 0)
+
+# then, to get successes and failures, count total observations per date (unique obs/date)
+total.obs.date <- aggregate(observation.id ~ daten,
+                            data = longterm_unique_sessions,
+                            FUN = function(x) length(unique(x)))
+
+names(total.obs.date)[2] <- "total.obs" # rename column number 2
+
+# merge this info in
+cleaning_longterm <- merge(cleaning_longterm, total.obs.date, by = "daten", all.x = TRUE)
+
+# calculate successes *per individual per date*
+engagement_count <- aggregate(engagement ~ indiv + daten,
+                              data = cleaning_longterm,
+                              FUN = sum)
+
+names(engagement_count)[3] <- "successes" # rename column number 3
+names(cleaning_longterm)[9] <- "opportunities" # rename column number 3
+
+# merge successes in
+cleaning_longterm <- merge(cleaning_longterm, engagement_count, by = c("indiv", "daten"), all.x = TRUE)
+
+# calculate fails
+cleaning_longterm$fails <- cleaning_longterm$opportunities - cleaning_longterm$successes
+
+# make numeric or factor
+cleaning_longterm$age <- as.numeric(cleaning_longterm$age)
+cleaning_longterm$sex <- as.factor(cleaning_longterm$sex)
+cleaning_longterm$indiv <- as.factor(cleaning_longterm$indiv)
+cleaning_longterm$observation.id <- as.factor(cleaning_longterm$observation.id)
+cleaning_longterm$observation.duration <- as.numeric(cleaning_longterm$observation.duration)
+cleaning_longterm$indiv.dur.per.session <- as.numeric(cleaning_longterm$indiv.dur.per.session)
+
+# get proportion of individual's total DURATION per session
+# rounding to 4 places to prevent scientific notation
+cleaning_longterm$indiv.prop.dur.session <- round(cleaning_longterm$indiv.dur.per.session / cleaning_longterm$observation.duration, 4)
+
+# proportion of sessions ENGAGED in each day
+cleaning_longterm$prop.engagement <- cleaning_longterm$successes / cleaning_longterm$opportunities
+cleaning_longterm$prop.engagement <- as.numeric(cleaning_longterm$prop.engagement) # make numeric
+
+```
+
+## Additions
+*Adding total number of cleaners per session, filling zeroes with NAs, adding baseline cleaning engagement.*
+*Also adding em/death date, DoB and mean weight.*
+
+```{r additions} 
+
+# adding number of individuals who engaged in each cleaning session
+total.cleaners <- cleaning_longterm %>%
+  filter(indiv.dur.per.session > 0) %>%  # only those who actually cleaned
+  group_by(daten, observation.id) %>%
+  summarise(total.cleaners = n_distinct(indiv),
+    .groups = 'drop')
+
+# merge into cleaning_longterm
+cleaning_longterm <- cleaning_longterm %>%
+  left_join(total.cleaners, by = c("daten", "observation.id"))
+
+## adding in em.or.death, dob, weight
+# get one row per indiv/daten with the columns you want
+additional_info <- group.comp %>% 
+  distinct(indiv, daten, mean.weight, dob, em.or.death, pack.size)
+
+# left join
+cleaning_longterm <- cleaning_longterm %>%
+  left_join(additional_info, by = c("indiv", "daten"))
+
+# replace  NAs with 0
+cleaning_longterm$indiv.prop.dur.session[is.na(cleaning_longterm$indiv.prop.dur.session)] <- 0
+
+cleaning_longterm$indiv.dur.per.session[is.na(cleaning_longterm$indiv.dur.per.session)] <- 0
+
+cleaning_longterm$engagement[is.na(cleaning_longterm$engagement)] <- 0
+
+cleaning_longterm$observation.duration[is.na(cleaning_longterm$observation.duration)] <- 0
+
+cleaning_longterm$total.cleaners[is.na(cleaning_longterm$total.cleaners)] <- 0
+
+# adding in baseline cleaning engagement (mean per indiv)
+baseline_engage <- cleaning_longterm %>%
+  group_by(indiv) %>%
+  summarise(baseline.engagement = mean(engagement),
+            .groups = "drop")
+
+# merge in
+cleaning_longterm <- merge(cleaning_longterm, baseline_engage, by = "indiv")
+
+# HOLD YOUR HORSES
+# if want to use baseline.engagement, need to calculate it from a large source of data, not exactly the same one that I'm analysing here
+
+```
+
+
+# Checking missing or incorrect individuals
+
+*Double check for each field visit that the correct individuals are alive/present and no extraneous ones are also into the list.*
+*Also check mongoose IDs, especially BM/BF, 0 or O.*
+*Then check RESTARTS and how to account for these, including in group.comp.*
+
+## No end date indivs
+```{r messy indivs}
+
+# who in 1B should be dead but isn't?
+start.end %>% filter(end.daten == 50000, pack == "1B") %>% select(indiv, pack, start.daten, end.daten)
+
+# BM999, 981, 964, 951, 943, 944, 998, 1001, 1008
+
+# let's delete these guys for now
+# but this is not the ultimate answer - need to find their death/em or get an approximation
+cleaning_longterm <- cleaning_longterm[cleaning_longterm$indiv != "BM999", ] 
+cleaning_longterm <- cleaning_longterm[cleaning_longterm$indiv != "BM998", ]
+cleaning_longterm <- cleaning_longterm[cleaning_longterm$indiv != "BF964", ]
+cleaning_longterm <- cleaning_longterm[cleaning_longterm$indiv != "BM981", ]
+cleaning_longterm <- cleaning_longterm[cleaning_longterm$indiv != "BF951", ]
+cleaning_longterm <- cleaning_longterm[cleaning_longterm$indiv != "BM943", ]
+cleaning_longterm <- cleaning_longterm[cleaning_longterm$indiv != "BF944", ]
+cleaning_longterm <- cleaning_longterm[cleaning_longterm$indiv != "BM1001", ]
+cleaning_longterm <- cleaning_longterm[cleaning_longterm$indiv != "BF1008", ]
+
+```
+
+## Babysitting absence
+*Individuals who are babysitting need to be excluded.*
+
+```{r presence/absence}
+
+# we need to bring in other individuals who were in the pack on these dates but did not clean
+# if bs on a given date which also appears in cleaning_longterm$daten, then = absent
+
+babysit <- read.csv("C:/Users/kinyonga/Desktop/Leela/Long and short-term cleaning/babysitting_2005-2026.csv", header=T, stringsAsFactors=F) 
+names(babysit)<-tolower(names(babysit)) # makes lowercase
+
+# get distinct indiv/date combinations where babysitting occurred
+babysit_events <- babysit %>%
+  filter(!is.na(bs) & bs != "") %>%
+  distinct(bs, daten) %>%
+  rename(indiv = bs)
+
+cleaning_longterm <- cleaning_longterm %>%
+  left_join(babysit_events %>% mutate(present = "absent"), 
+            by = c("indiv", "daten")) %>%
+  mutate(present = ifelse(is.na(present), "present", present))
+
+```
+
+# Obtain the NASA data
+
+## Location and date range
+```{r}
+
+# Mweya coordinates
+lonlat <- c(29.8917, -0.1940)
+date_range <- c("2015-01-01", "2026-05-01")
+
+```
+
+## Get weather variables
+```{r weather variables}
+# code from Olivia Carter
+# she also has humidity, windspeed, radiation - unnecessary here 
+
+# Temperature (2 m)
+# Corrected mean air temperature at 2 metres (T2M)
+temp_data <- get_power(
+  community = "ag",
+  pars = "T2M",
+  lonlat = lonlat,
+  temporal_api = "daily",
+  dates = date_range)
+head(temp_data)
+
+# Maximum air temperature at 2 metres (T2M_MAX)
+temp_max_data <- get_power(
+  community = "ag",
+  pars = "T2M_MAX",
+  lonlat = lonlat,
+  temporal_api = "daily",
+  dates = date_range)
+head(temp_max_data)
+
+# Minimum air temperature at 2 metres (T2M_MIN)
+temp_min_data <- get_power(
+  community = "ag",
+  pars = "T2M_MIN",
+  lonlat = lonlat,
+  temporal_api = "daily",
+  dates = date_range)
+head(temp_min_data)
+
+# Precipitation
+# Corrected daily total precipitation (PRECTOTCORR)
+precip_data_corr <- get_power(
+  community = "ag",
+  pars = "PRECTOTCORR",
+  lonlat = lonlat,
+  temporal_api = "daily",
+  dates = date_range)
+head(precip_data_corr)
+
+# Wind - behavioural variable, rather than ecological
+# Corrected wind speed at 2 metres (WS2M)
+wind_data_2m <- get_power(
+  community = "ag",
+  pars = "WS2M",
+  lonlat = lonlat,
+  temporal_api = "daily",
+  dates = date_range)
+head(wind_data_2m)
+
+# Wind speed at 10 metres (WS10M)
+wind_data_10m <- get_power(
+  community = "ag",
+  pars = "WS10M",
+  lonlat = lonlat,
+  temporal_api = "daily",
+  dates = date_range)
+head(wind_data_10m)
+
+```
+
+## Fix date columns
+
+```{r fix dates}
+
+# create daten to match with the cleaning data
+temp_data$DATEN <- as.numeric(temp_data$YYYYMMDD) + 25569
+temp_max_data$DATEN <- as.numeric(temp_max_data$YYYYMMDD) + 25569
+temp_min_data$DATEN <- as.numeric(temp_min_data$YYYYMMDD) + 25569
+
+precip_data_corr$DATEN <- as.numeric(precip_data_corr$YYYYMMDD) + 25569
+wind_data_2m$DATEN <- as.numeric(wind_data_2m$YYYYMMDD) + 25569
+
+# rename columns
+names(temp_data)[7] <- "DATE" 
+names(temp_max_data)[7] <- "DATE" 
+names(temp_min_data)[7] <- "DATE" 
+names(precip_data_corr)[7] <- "DATE" 
+names(wind_data_2m)[7] <- "DATE" 
+
+```
+
+# NASA exploratory plots
+## Subsetting dates
+
+```{r subsetting the dates}
+
+# obtain date range - 10 years
+start_date <- as.Date("2016-05-01")
+end_date   <- as.Date("2026-05-01")
+
+```
+
+## Daily
+
+```{r daily weather}
+
+# subset the dates to 10 years
+temp_10y      <- temp_data %>% filter(DATE >= start_date, DATE <= end_date)
+temp_max_10y  <- temp_max_data %>% filter(DATE >= start_date, DATE <= end_date)
+temp_min_10y  <- temp_min_data %>% filter(DATE >= start_date, DATE <= end_date)
+
+precip_10y    <- precip_data_corr %>% filter(DATE >= start_date, DATE <= end_date)
+wind2_10y     <- wind_data_2m %>% filter(DATE >= start_date, DATE <= end_date)
+
+# plots
+
+# mean temp
+ggplot(temp_10y, aes(DATE, T2M)) +
+  geom_line(colour = "sienna1", linewidth = 0.4) +
+  labs(x = "Date", y = "T2M (°C)", title = "Daily mean air temperature (2 m)") +
+  theme_minimal()
+
+# max temp
+ggplot(temp_max_10y, aes(DATE, T2M_MAX)) +
+  geom_line(colour = "sienna3", linewidth = 0.4) +
+  labs(x = "Date", y = "T2M_MAX (°C)", title = "Daily maximum air temperature (2 m)") +
+  theme_minimal()
+
+# min temp
+ggplot(temp_min_10y, aes(DATE, T2M_MIN)) +
+  geom_line(colour = "sienna4", linewidth = 0.4) +
+  labs(x = "Date", y = "T2M_MIN (°C)", title = "Daily minimum air temperature (2 m)") +
+  theme_minimal()
+
+# precipitation
+ggplot(precip_10y, aes(DATE, PRECTOTCORR)) +
+  geom_line(colour = "slateblue", linewidth = 0.4) +
+  labs(x = "Date", y = "PRECTOTCORR (mm)", title = "Daily total precipitation (corrected)") +
+  theme_minimal()
+
+# wind
+ggplot(wind2_10y, aes(DATE, WS2M)) +
+  geom_line(colour = "orchid3", linewidth = 0.4) +
+  labs(x = "Date", y = "WS2M (m/s)", title = "Daily wind speed (2 m)") +
+  theme_minimal()
+```
+
+## Monthly
+
+```{r monthly weather}
+
+# grouping by month
+temp_monthly <- temp_data %>%
+  mutate(MONTH = as.Date(format(DATE, "%Y-%m-01"))) %>%
+  group_by(MONTH) %>%
+  summarise(T2M = mean(T2M, na.rm = TRUE), .groups = "drop")
+
+temp_max_monthly <- temp_max_data %>%
+  mutate(MONTH = as.Date(format(DATE, "%Y-%m-01"))) %>%
+  group_by(MONTH) %>%
+  summarise(T2M_MAX = mean(T2M_MAX, na.rm = TRUE), .groups = "drop")
+
+temp_min_monthly <- temp_min_data %>%
+  mutate(MONTH = as.Date(format(DATE, "%Y-%m-01"))) %>%
+  group_by(MONTH) %>%
+  summarise(T2M_MIN = mean(T2M_MIN, na.rm = TRUE), .groups = "drop")
+
+precip_monthly <- precip_data_corr %>%
+  mutate(MONTH = as.Date(format(DATE, "%Y-%m-01"))) %>%
+  group_by(MONTH) %>%
+  summarise(PRECTOTCORR = sum(PRECTOTCORR, na.rm = TRUE), .groups = "drop")
+
+wind_2m_monthly <- wind_data_2m %>%
+  mutate(MONTH = as.Date(format(DATE, "%Y-%m-01"))) %>%
+  group_by(MONTH) %>%
+  summarise(WS2M = mean(WS2M, na.rm = TRUE), .groups = "drop")
+
+# plots
+
+# mean temp
+ggplot(temp_monthly, aes(x = MONTH, y = T2M)) +
+  geom_line(colour = "sienna1", linewidth = 0.6) +
+  labs(x = "Month", y = "Temperature (°C)", title = "Monthly mean air temperature (2 m)") +
+  theme_minimal()
+
+# max temp
+ggplot(temp_max_monthly, aes(x = MONTH, y = T2M_MAX)) +
+  geom_line(colour = "sienna3", linewidth = 0.6) +
+  labs(x = "Month", y = "Temperature max (°C)", title = "Monthly mean maximum air temperature (2 m)") +
+  theme_minimal()
+
+# min temp
+ggplot(temp_min_monthly, aes(x = MONTH, y = T2M_MIN)) +
+  geom_line(colour = "sienna4", linewidth = 0.6) +
+  labs(x = "Month", y = "Temperature min (°C)", title = "Monthly mean minimum air temperature (2 m)") +
+  theme_minimal()
+
+# precipitation
+ggplot(precip_monthly, aes(x = MONTH, y = PRECTOTCORR)) +
+  geom_line(colour = "slateblue", linewidth = 0.6) +
+  labs(x = "Month", y = "Precipitation (mm)", title = "Monthly total precipitation (corrected)") +
+  theme_minimal()
+
+# wind
+ggplot(wind_2m_monthly, aes(x = MONTH, y = WS2M)) +
+  geom_line(colour = "orchid3", linewidth = 0.6) +
+  labs(x = "Month", y = "Wind speed (m/s)", title = "Monthly mean wind speed (2 m)") +
+  theme_minimal()
+
+```
+
+## Yearly
+
+```{r yearly weather}
+
+# group by yearly 
+temp_yearly <- temp_data %>%
+  mutate(YEAR = as.integer(format(DATE, "%Y"))) %>%
+  group_by(YEAR) %>%
+  summarise(T2M = mean(T2M, na.rm = TRUE), .groups = "drop")
+
+temp_max_yearly <- temp_max_data %>%
+  mutate(YEAR = as.integer(format(DATE, "%Y"))) %>%
+  group_by(YEAR) %>%
+  summarise(T2M_MAX = mean(T2M_MAX, na.rm = TRUE), .groups = "drop")
+
+temp_min_yearly <- temp_min_data %>%
+  mutate(YEAR = as.integer(format(DATE, "%Y"))) %>%
+  group_by(YEAR) %>%
+  summarise(T2M_MIN = mean(T2M_MIN, na.rm = TRUE), .groups = "drop")
+
+precip_yearly <- precip_data_corr %>%
+  mutate(YEAR = as.integer(format(DATE, "%Y"))) %>%
+  group_by(YEAR) %>%
+  summarise(PRECTOTCORR = sum(PRECTOTCORR, na.rm = TRUE), .groups = "drop")
+
+wind_2m_yearly <- wind_data_2m %>%
+  mutate(YEAR = as.integer(format(DATE, "%Y"))) %>%
+  group_by(YEAR) %>%
+  summarise(WS2M = mean(WS2M, na.rm = TRUE), .groups = "drop")
+
+# plots
+
+# mean temp
+ggplot(temp_yearly, aes(YEAR, T2M)) +
+  geom_line(colour = "sienna1", linewidth = 0.7) +
+  labs(x = "Year", y = "T2M (°C)", title = "Yearly mean air temperature (2 m)") +
+  theme_minimal()
+
+# max temp
+ggplot(temp_max_yearly, aes(YEAR, T2M_MAX)) +
+  geom_line(colour = "sienna3", linewidth = 0.7) +
+  labs(x = "Year", y = "T2M_MAX (°C)", title = "Yearly mean maximum air temperature (2 m)") +
+  theme_minimal()
+
+# min temp
+ggplot(temp_min_yearly, aes(YEAR, T2M_MIN)) +
+  geom_line(colour = "sienna4", linewidth = 0.7) +
+  labs(x = "Year", y = "T2M_MIN (°C)", title = "Yearly mean minimum air temperature (2 m)") +
+  theme_minimal()
+
+# precipitation
+ggplot(precip_yearly, aes(YEAR, PRECTOTCORR)) +
+  geom_line(colour = "slateblue", linewidth = 0.7) +
+  labs(x = "Year", y = "Precipitation (mm)", title = "Yearly total precipitation (corrected)") +
+  theme_minimal()
+
+# wind
+ggplot(wind_2m_yearly, aes(YEAR, WS2M)) +
+  geom_line(colour = "orchid3", linewidth = 0.7) +
+  labs(x = "Year", y = "WS2M (m/s)", title = "Yearly mean wind speed (2 m)") +
+  theme_minimal()
+
+```
+
+# Merge NASA and dates
+
+```{r merge weather}
+
+# get the above variables for:
+  # each date in the videos
+  # day before
+  # 30 days before
+  # 90 days before
+
+# first merge all the weather data together
+weather_daily <- temp_data %>%
+  select(DATEN, T2M) %>%
+  full_join(temp_max_data   %>% select(DATEN, T2M_MAX),     by = "DATEN") %>%
+  full_join(temp_min_data   %>% select(DATEN, T2M_MIN),     by = "DATEN") %>%
+  full_join(precip_data_corr %>% select(DATEN, PRECTOTCORR), by = "DATEN") %>%
+  full_join(wind_data_2m    %>% select(DATEN, WS2M),        by = "DATEN") %>%
+  arrange(DATEN)
+
+# to lower case
+names(weather_daily)<-tolower(names(weather_daily)) 
+
+# rename columns
+names(weather_daily)[2] <- "temp_mean" # rename column number 2
+names(weather_daily)[3] <- "temp_max" 
+names(weather_daily)[4] <- "temp_min" 
+names(weather_daily)[5] <- "precip" 
+names(weather_daily)[6] <- "wind" 
+
+# then create a function based on the date of interest
+# this will go over the dates of the videos and for each one
+# automatically pull the day of, 1, 30, 90 days before
+
+# the 30 and 90 days exclude today, so could run today for behaviour
+# though would still likely have correlated weather with yesterday
+pull_weather <- function(target_date) {
+  day_of      <- weather_daily %>% filter(daten == target_date) # from weather_daily, filter dates based off date of interest and -1, -30, etc
+  day_before  <- weather_daily %>% filter(daten == target_date - 1)
+  last_30     <- weather_daily %>% filter(daten >= target_date - 30, daten <= target_date - 1)
+  last_90     <- weather_daily %>% filter(daten >= target_date - 90, daten <= target_date - 1)
+  
+  tibble( # for the target date, create a table (tibble) of the below data
+    daten = target_date, # reruns for each new target date
+    temp_mean_today        = day_of$temp_mean[1],
+    temp_max_today    = day_of$temp_max[1],
+    temp_min_today    = day_of$temp_min[1],
+    precip_today     = day_of$precip[1],
+    wind2m_today     = day_of$wind[1],
+
+    temp_mean_yesterday        = day_before$temp_mean[1],
+    temp_max_yesterday    = day_before$temp_max[1],
+    temp_min_yesterday    = day_before$temp_min[1],
+    precip_yesterday     = day_before$precip[1],
+    wind2m_yesterday     = day_before$wind[1],
+
+    temp_mean_30d      = mean(last_30$temp_mean, na.rm = TRUE),
+    temp_max_mean_30d  = mean(last_30$temp_max, na.rm = TRUE),
+    temp_min_mean_30d  = mean(last_30$temp_min, na.rm = TRUE),
+    precip_sum_30d    = sum(last_30$precip, na.rm = TRUE), # total rainfall rather than mean
+    wind2m_mean_30d   = mean(last_30$wind, na.rm = TRUE),
+
+    temp_mean_90d      = mean(last_90$temp_mean, na.rm = TRUE),
+    temp_max_mean_90d  = mean(last_90$temp_max, na.rm = TRUE),
+    temp_min_mean_90d  = mean(last_90$temp_min, na.rm = TRUE),
+    precip_sum_90d    = sum(last_90$precip, na.rm = TRUE), # total rainfall rather than mean
+    wind2m_mean_90d   = mean(last_90$wind, na.rm = TRUE)
+  )
+}
+
+# get video dates and run function over them
+video_dates <- cleaning_longterm %>%
+  distinct(daten) %>%
+  pull(daten)
+
+weather_dates <- purrr::map_dfr(video_dates, pull_weather)
+# purrr (tidyverse) runs the function above once per date, acting like a for loop but less texty
+# map_dfr takes the list, applies function to each element one at a time, and stacks them together by row: dfr = "data frame, row-bind"
+
+# then merge back together into cleaning_longterm
+cleaning_longterm <- cleaning_longterm %>%
+  left_join(weather_dates, by = "daten")
+
+# check there aren't any duplicated individuals in a given session
+# longterm_unique_sessions %>% count(daten, observation.id) %>% filter(n > 1)
+# group.comp %>% count(indiv, daten) %>% filter(n > 1)
+# group.comp %>% filter(indiv == "BF1008", daten == 45789) # check a specific indiv
+
+```
+
+## Scale weather data
+
+```{r scale weather}
+
+# scale em
+cleaning_longterm$precip_sum_30d_scale <- scale(cleaning_longterm$precip_sum_30d)
+cleaning_longterm$temp_mean_30d_scale <- scale(cleaning_longterm$temp_mean_30d)
+cleaning_longterm$precip_sum_90d_scale <- scale(cleaning_longterm$precip_sum_90d)
+cleaning_longterm$temp_mean_90d_scale <- scale(cleaning_longterm$temp_mean_90d)
+cleaning_longterm$precip_yesterday_scale <- scale(cleaning_longterm$precip_yesterday)
+cleaning_longterm$temp_mean_yesterday_scale <- scale(cleaning_longterm$temp_mean_yesterday)
+cleaning_longterm$precip_today_scale <- scale(cleaning_longterm$precip_today)
+cleaning_longterm$temp_mean_today_scale <- scale(cleaning_longterm$temp_mean_today)
+
+```
+
+
+## Add column for seasons
+
+```{r seasons}
+
+# add a column based on date for season
+# case when
+# Mar-June = wet 
+# July = Sept = dry
+# oct - Nov = wet
+# Dec - Feb = dry
+
+cleaning_longterm <- cleaning_longterm %>%
+  mutate(
+    date = as.Date(daten, origin = "1899-12-30"), # add a date column first 
+    month = month(date), # then create month column 
+    season = case_when( # so can create seasons
+      month %in% c(3, 4, 5, 6, 10, 11) ~ "wet",
+      month %in% c(1, 2, 7, 8, 9, 12) ~ "dry"
+    )
+  )
+
+# season and weather correlations
+cor(cleaning_longterm$precip_sum_30d, as.numeric(cleaning_longterm$season == "wet"))
+cor(cleaning_longterm$temp_mean_30d, as.numeric(cleaning_longterm$season == "wet"))
+
+# highly correlated - so don't include both temp variables and season - choose one or the other
+
+```
+
+## Group-level stats
+```{r group stats}
+
+# note - including total.sessions here, though for this subset of data I have specifically only selected one session for each date
+cleaning_longterm <- cleaning_longterm %>%
+  group_by(date) %>% # all of this according to date
+  mutate(
+    prop.mongooses.engage.date = total.cleaners/pack.size,
+    mean.cleaning.dur = mean(indiv.dur.per.session),
+    mean.session.length = mean(observation.duration),
+    total.sessions = n_distinct(observation.id) # n() just counts number of rows, n_distinct is unique sessions
+    ) %>%
+  ungroup()
+
+# mean.cleaning.dur is not really different from indiv.dur.per.session is it?
+# well it's per day - so average duration for a mongoose engaging in cleaning on a given day?
+
+# we need to get distinct dates, because otherwise this is duplicated across indivs -> pseudoreplication
+
+daily_longterm <- cleaning_longterm %>%
+  distinct(date, daten, observation.duration, prop.mongooses.engage.date, mean.cleaning.dur, mean.session.length, total.sessions, season, temp_mean_today, precip_today, precip_sum_30d_scale, temp_mean_30d_scale, precip_sum_90d_scale, temp_mean_90d_scale)
+
+```
+
+# Running GLMMs
+## Engagement
+
+```{r glmms}
+
+# the 30 and 90 days exclude today, so could run today for behaviour
+# though would still likely have correlated weather with yesterday
+
+# if want to use baseline.engagement, need to calculate it from a large source of data, not exactly the same one that I'm analysing here
+
+# engagement
+longterm_engagement <- glmmTMB(cbind(successes, fails) ~ temp_mean_30d_scale * precip_sum_30d_scale
+                               + sex + age + (1 | indiv), 
+                               family = binomial,
+                               data = cleaning_longterm)
+summary(longterm_engagement)
+# interaction effect not sig
+# but sig more engagement on hotter days and on wetter days 
+# so this suggests that warm days during the rainy season lead to increased cleaning
+# theoretically these are days when there are more abundant alternative resources 
+
+plot(ggpredict(longterm_engagement, terms = c("precip_sum_30d_scale", "temp_mean_30d_scale")))
+
+```
+
+## Duration
+
+```{r duration}
+
+# create a dataset which just has cleaning durations > 0 
+# i.e. to only investigate indivs which clean
+cleaning_longterm_dur <- cleaning_longterm[cleaning_longterm$indiv.dur.per.session > 0, ]
+
+# was getting warnings so scaling the continuous variables
+cleaning_longterm_dur$precip_sum_30d_scale <- scale(cleaning_longterm_dur$precip_sum_30d)
+cleaning_longterm_dur$temp_mean_30d_scale <- scale(cleaning_longterm_dur$temp_mean_30d)
+cleaning_longterm_dur$age_scale <- scale(cleaning_longterm_dur$age)
+
+# glmm for duration
+# offset by length of session
+longterm_duration <- glmmTMB(indiv.dur.per.session ~ precip_sum_30d_scale * temp_mean_30d_scale 
+                             + age_scale + sex 
+                             + offset(log(observation.duration)) + (1 | indiv),
+                                    family = Gamma(link = "log"), 
+                                    data = cleaning_longterm_dur)
+summary(longterm_duration)
+# no effect of anything on cleaning duration
+
+```
+
+## Group effect models
+*No effect of weather on any of these variables. Also ran ~ season, and no effect their either.*
+
+```{r group data}
+
+# looking at proportion of the pack which engages
+# mean mongoose duration
+# length of cleaning sessions
+
+# does proportion of mongooses in the pack engaging vary with weather in 30 days prior?
+prop_engagement <- glmmTMB(prop.mongooses.engage.date ~ precip_sum_30d_scale * temp_mean_30d_scale, 
+                                    family = binomial,
+                                    data = daily_longterm)
+summary(prop_engagement)
+# no effect of weather on proportion of geese engaging
+
+# does length of cleaning session depend on weather?
+length_session <- glmmTMB(mean.session.length ~ precip_sum_30d_scale * temp_mean_30d_scale,
+                                    family = Gamma(link = "log"), 
+                                    data = daily_longterm)
+summary(length_session)
+# no effect for length of a cleaning session
+
+# does average mongoose duration across a day vary with weather?
+mean_mongoose_duration <- glmmTMB(mean.cleaning.dur ~ precip_sum_30d_scale * temp_mean_30d_scale + 
+                                    offset(log(observation.duration)),
+                                    family = Gamma(link = "log"), 
+                                    data = daily_longterm)
+summary(mean_mongoose_duration)
+# no interaction effect
+# precip and temp both sig pos 
+# i.e. mongooses clean for longer, even with offset, when it's been wetter and warmer
+# suggests that cleaning a luxury
+
+
+library(DHARMa)
+sim_res <- simulateResiduals(mean_mongoose_duration)
+plot(sim_res) # looks fine - all n.s.
+
+# plotting to see what it looks like
+ggplot(daily_longterm, aes(x = temp_mean_30d_scale, y = mean.cleaning.dur)) +
+  geom_point() +
+  geom_smooth(method = "loess") +
+  theme_minimal()
+
+```
+

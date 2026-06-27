@@ -4,9 +4,11 @@ author: "Leela Channer"
 date_created: "12/06/2026"
 output: html_notebook
 required: Group composition.Rmd
+editor_options: 
+  chunk_output_type: console
 ---
 
-# Importing libraries needed
+# Opening libraries needed
 
 ```{r run libraries}
 
@@ -265,7 +267,13 @@ cleaning_longterm$indiv.dur.per.session <- as.numeric(cleaning_longterm$indiv.du
 cleaning_longterm$indiv.prop.dur.session <- round(cleaning_longterm$indiv.dur.per.session / cleaning_longterm$observation.duration, 4)
 
 # proportion of sessions ENGAGED in each day
-cleaning_longterm$prop.engagement <- cleaning_longterm$successes / cleaning_longterm$opportunities
+# need to group by daten then ungroup
+
+cleaning_longterm <- cleaning_longterm %>%
+  group_by(daten) %>%
+  mutate(prop.engagement = successes/opportunities) %>%  # n() counts the number of rows in the group
+  ungroup() # need to ungroup!!
+
 cleaning_longterm$prop.engagement <- as.numeric(cleaning_longterm$prop.engagement) # make numeric
 
 ```
@@ -328,13 +336,14 @@ cleaning_longterm <- merge(cleaning_longterm, baseline_engage, by = "indiv")
 *Also check mongoose IDs, especially BM/BF, 0 or O.*
 *Then check RESTARTS and how to account for these, including in group.comp.*
 
-## No end date indivs
+## Zombie mongooses
+*Individuals with no end date.*
 ```{r messy indivs}
 
 # who in 1B should be dead but isn't?
 start.end %>% filter(end.daten == 50000, pack == "1B") %>% select(indiv, pack, start.daten, end.daten)
 
-# BM999, 981, 964, 951, 943, 944, 998, 1001, 1008
+# BM999, 981, 964, 951, 944, 998, 1001, 1008
 
 # let's delete these guys for now
 # but this is not the ultimate answer - need to find their death/em or get an approximation
@@ -343,15 +352,18 @@ cleaning_longterm <- cleaning_longterm[cleaning_longterm$indiv != "BM998", ]
 cleaning_longterm <- cleaning_longterm[cleaning_longterm$indiv != "BF964", ]
 cleaning_longterm <- cleaning_longterm[cleaning_longterm$indiv != "BM981", ]
 cleaning_longterm <- cleaning_longterm[cleaning_longterm$indiv != "BF951", ]
-cleaning_longterm <- cleaning_longterm[cleaning_longterm$indiv != "BM943", ]
 cleaning_longterm <- cleaning_longterm[cleaning_longterm$indiv != "BF944", ]
 cleaning_longterm <- cleaning_longterm[cleaning_longterm$indiv != "BM1001", ]
 cleaning_longterm <- cleaning_longterm[cleaning_longterm$indiv != "BF1008", ]
 
+
+cleaning_longterm$indiv[cleaning_longterm$indiv == "BM1019"] <- "BM1022"
+cleaning_longterm$indiv[cleaning_longterm$indiv == "BM1017"] <- "BM1021"
+
 ```
 
 ## Babysitting absence
-*Individuals who are babysitting need to be excluded.*
+*Individuals who are babysitting are excluded.*
 
 ```{r presence/absence}
 
@@ -374,8 +386,20 @@ cleaning_longterm <- cleaning_longterm %>%
 
 ```
 
-# Obtain the NASA data
+## Exclude < 6 mnths
 
+```{r exclude juvs}
+
+# remove individuals below 6 months of age
+# otherwise seeing extraneous pups
+
+cleaning_longterm <- cleaning_longterm %>%
+  filter(age >= 182.5)
+
+```
+
+
+# Obtain the NASA data
 ## Location and date range
 ```{r}
 
@@ -654,7 +678,7 @@ ggplot(wind_2m_yearly, aes(YEAR, WS2M)) +
 
 ```
 
-# Merge NASA and dates
+# Get NASA and merge
 
 ```{r merge weather}
 
@@ -662,7 +686,9 @@ ggplot(wind_2m_yearly, aes(YEAR, WS2M)) +
   # each date in the videos
   # day before
   # 30 days before
+  # 60 days before (reproductive cycle)
   # 90 days before
+  # 12 months before
 
 # first merge all the weather data together
 weather_daily <- temp_data %>%
@@ -693,7 +719,10 @@ pull_weather <- function(target_date) {
   day_of      <- weather_daily %>% filter(daten == target_date) # from weather_daily, filter dates based off date of interest and -1, -30, etc
   day_before  <- weather_daily %>% filter(daten == target_date - 1)
   last_30     <- weather_daily %>% filter(daten >= target_date - 30, daten <= target_date - 1)
+  last_60     <- weather_daily %>% filter(daten >= target_date - 60, daten <= target_date - 1)
   last_90     <- weather_daily %>% filter(daten >= target_date - 90, daten <= target_date - 1)
+  last_6mnth <- weather_daily %>% filter(daten >= target_date - 182.5, daten <= target_date - 1)
+  last_12mnth <- weather_daily %>% filter(daten >= target_date - 365, daten <= target_date - 1)
   
   tibble( # for the target date, create a table (tibble) of the below data
     daten = target_date, # reruns for each new target date
@@ -701,7 +730,7 @@ pull_weather <- function(target_date) {
     temp_max_today    = day_of$temp_max[1],
     temp_min_today    = day_of$temp_min[1],
     precip_today     = day_of$precip[1],
-    wind2m_today     = day_of$wind[1],
+    wind2m_today     = day_of$wind[1], # only want wind for today and yesterday as behavioural
 
     temp_mean_yesterday        = day_before$temp_mean[1],
     temp_max_yesterday    = day_before$temp_max[1],
@@ -713,13 +742,18 @@ pull_weather <- function(target_date) {
     temp_max_mean_30d  = mean(last_30$temp_max, na.rm = TRUE),
     temp_min_mean_30d  = mean(last_30$temp_min, na.rm = TRUE),
     precip_sum_30d    = sum(last_30$precip, na.rm = TRUE), # total rainfall rather than mean
-    wind2m_mean_30d   = mean(last_30$wind, na.rm = TRUE),
+
+    temp_mean_60d      = mean(last_60$temp_mean, na.rm = TRUE),
+    precip_sum_60d    = sum(last_60$precip, na.rm = TRUE),
 
     temp_mean_90d      = mean(last_90$temp_mean, na.rm = TRUE),
-    temp_max_mean_90d  = mean(last_90$temp_max, na.rm = TRUE),
-    temp_min_mean_90d  = mean(last_90$temp_min, na.rm = TRUE),
     precip_sum_90d    = sum(last_90$precip, na.rm = TRUE), # total rainfall rather than mean
-    wind2m_mean_90d   = mean(last_90$wind, na.rm = TRUE)
+
+    temp_mean_6mnth      = mean(last_6mnth$temp_mean, na.rm = TRUE),
+    precip_sum_6mnth    = sum(last_6mnth$precip, na.rm = TRUE),
+    
+    temp_mean_12mnth      = mean(last_12mnth$temp_mean, na.rm = TRUE),
+    precip_sum_12mnth    = sum(last_12mnth$precip, na.rm = TRUE) # total rainfall rather than mean
   )
 }
 
@@ -748,19 +782,31 @@ cleaning_longterm <- cleaning_longterm %>%
 ```{r scale weather}
 
 # scale em
-cleaning_longterm$precip_sum_30d_scale <- scale(cleaning_longterm$precip_sum_30d)
-cleaning_longterm$temp_mean_30d_scale <- scale(cleaning_longterm$temp_mean_30d)
-cleaning_longterm$precip_sum_90d_scale <- scale(cleaning_longterm$precip_sum_90d)
-cleaning_longterm$temp_mean_90d_scale <- scale(cleaning_longterm$temp_mean_90d)
-cleaning_longterm$precip_yesterday_scale <- scale(cleaning_longterm$precip_yesterday)
-cleaning_longterm$temp_mean_yesterday_scale <- scale(cleaning_longterm$temp_mean_yesterday)
 cleaning_longterm$precip_today_scale <- scale(cleaning_longterm$precip_today)
 cleaning_longterm$temp_mean_today_scale <- scale(cleaning_longterm$temp_mean_today)
+
+cleaning_longterm$precip_yesterday_scale <- scale(cleaning_longterm$precip_yesterday)
+cleaning_longterm$temp_mean_yesterday_scale <- scale(cleaning_longterm$temp_mean_yesterday)
+
+cleaning_longterm$precip_sum_30d_scale <- scale(cleaning_longterm$precip_sum_30d)
+cleaning_longterm$temp_mean_30d_scale <- scale(cleaning_longterm$temp_mean_30d)
+
+cleaning_longterm$precip_sum_60d_scale <- scale(cleaning_longterm$precip_sum_60d)
+cleaning_longterm$temp_mean_60d_scale <- scale(cleaning_longterm$temp_mean_60d)
+
+cleaning_longterm$precip_sum_90d_scale <- scale(cleaning_longterm$precip_sum_90d)
+cleaning_longterm$temp_mean_90d_scale <- scale(cleaning_longterm$temp_mean_90d)
+
+cleaning_longterm$precip_sum_6mnth_scale <- scale(cleaning_longterm$precip_sum_6mnth)
+cleaning_longterm$temp_mean_6mnth_scale <- scale(cleaning_longterm$temp_mean_6mnth)
+
+cleaning_longterm$precip_sum_12mnth_scale <- scale(cleaning_longterm$precip_sum_12mnth)
+cleaning_longterm$temp_mean_12mnth_scale <- scale(cleaning_longterm$temp_mean_12mnth)
 
 ```
 
 
-## Add column for seasons
+## Add seasons
 
 ```{r seasons}
 
@@ -782,10 +828,21 @@ cleaning_longterm <- cleaning_longterm %>%
   )
 
 # season and weather correlations
-cor(cleaning_longterm$precip_sum_30d, as.numeric(cleaning_longterm$season == "wet"))
-cor(cleaning_longterm$temp_mean_30d, as.numeric(cleaning_longterm$season == "wet"))
+cor(cleaning_longterm$precip_sum_6mnth, as.numeric(cleaning_longterm$season == "wet"))
+cor(cleaning_longterm$temp_mean_6mnth, as.numeric(cleaning_longterm$season == "wet"))
 
 # highly correlated - so don't include both temp variables and season - choose one or the other
+
+```
+
+## Duration subset
+```{r duration subset}
+# create a dataset which just has cleaning durations > 0 
+# i.e. to only investigate indivs which clean
+cleaning_longterm_dur <- cleaning_longterm[cleaning_longterm$indiv.dur.per.session > 0, ]
+
+# was getting warnings so scaling the continuous variables
+cleaning_longterm_dur$age_scale <- scale(cleaning_longterm_dur$age)
 
 ```
 
@@ -794,47 +851,215 @@ cor(cleaning_longterm$temp_mean_30d, as.numeric(cleaning_longterm$season == "wet
 
 # note - including total.sessions here, though for this subset of data I have specifically only selected one session for each date
 cleaning_longterm <- cleaning_longterm %>%
-  group_by(date) %>% # all of this according to date
+  group_by(date) %>% # all of this according to date - so one row per date
   mutate(
     prop.mongooses.engage.date = total.cleaners/pack.size,
-    mean.cleaning.dur = mean(indiv.dur.per.session),
     mean.session.length = mean(observation.duration),
     total.sessions = n_distinct(observation.id) # n() just counts number of rows, n_distinct is unique sessions
     ) %>%
   ungroup()
 
-# mean.cleaning.dur is not really different from indiv.dur.per.session is it?
-# well it's per day - so average duration for a mongoose engaging in cleaning on a given day?
+# merge together
+daily_longterm <- cleaning_longterm %>%
+  distinct(date, daten, prop.mongooses.engage.date, mean.session.length, total.sessions, season, temp_mean_today, precip_today, precip_sum_30d_scale, precip_sum_6mnth_scale)
+
+# get mean cleaning duration OF INDIVS WHO DID CLEAN
+mean_dur_cleaners <- cleaning_longterm_dur %>% # this gets the new column on its own, otherwise would have ended up with all the columns again and been unable to merge into daily_longterm
+  group_by(date) %>% # get per date
+  summarise(
+    mean.cleaning.dur = mean(indiv.dur.per.session),
+    .groups = "drop")
+
+# bring in the above to daily_longterm
+daily_longterm <- daily_longterm %>%
+  left_join(
+    mean_dur_cleaners, by = "date")
 
 # we need to get distinct dates, because otherwise this is duplicated across indivs -> pseudoreplication
 
-daily_longterm <- cleaning_longterm %>%
-  distinct(date, daten, observation.duration, prop.mongooses.engage.date, mean.cleaning.dur, mean.session.length, total.sessions, season, temp_mean_today, precip_today, precip_sum_30d_scale, temp_mean_30d_scale, precip_sum_90d_scale, temp_mean_90d_scale)
 
 ```
 
+# Data available per indiv
+```{r indiv availability}
+
+# IMPORTANTE NOTE HERE:
+# the random dates I've chosen show a lot of indivs but very few of the SAME indivs
+# need to get all the data for each time period before I can start looking at individual responses to weather
+# otherwise there's only a dozen cleaning sessions for some of them (or less for the pups)
+
+# I want to see the number of distinct dates an individual was in the group for
+# and number of distinct obs.ids it was present for 
+
+# mutate keeps all of the original rows
+# summarise would collapse them down to one row per indiv, which is what we want
+
+availability <- cleaning_longterm %>%
+  group_by(indiv) %>%
+  summarise(
+     available.sessions = n_distinct(observation.id),
+     available.dates = n_distinct(date),
+     .groups = "drop" # don't forget to ungroup again!
+  ) 
+
+# %>% arrange(available.sessions) - could also do this, which orders by number of sessions available for
+# but can just fiddle with that in the viewer regardless for now 
+
+
+# ideally what do we need? at least 15 data points for dry and 15 for wet per indiv?
+# so each needs to have 30 points, exclude if not?
+
+
+```
+
+# DO THIS ^
+*Need to then exclude individuals who are not actually present!!*
+
+# Numbers
+
+```{r numbers}
+
+# ------------------------------------------------------------ 
+# n indivs = 103
+length(unique(cleaning_longterm$indiv))
+
+# ------------------------------------------------------------ 
+# total indivs engaging = 73
+indivs_engaging <- cleaning_longterm %>%
+  filter(engagement == 1) %>%
+  summarise(
+    total.engagers = n_distinct(indiv))
+  
+# ------------------------------------------------------------ 
+# range indivs present per session = 37-53
+sessions_per_indiv <- cleaning_longterm %>%
+  group_by(observation.id) %>%
+  summarise(
+    sessions.indiv = n_distinct(indiv))
+  
+# ------------------------------------------------------------ 
+# range unique indivs engaging per session = 1-23
+# mean = 4.4
+indivs_in_session <- cleaning_longterm %>%
+  filter(engagement == 1) %>% # i.e. indivs which did engage, not just present
+  group_by(daten, observation.id) %>% # distinct observations per date
+  summarise(indivs.engaging = n_distinct(indiv), 
+            .groups = "drop")
+
+range(indivs_in_session$indivs.engaging) # 1=23
+mean(indivs_in_session$indivs.engaging) # 4.4
+
+# this is also in total.cleaners as filtered above... check the same
+range(cleaning_longterm$total.cleaners) # 1-24
+
+# ------------------------------------------------------------ 
+# range number of sessions engaged per indiv = 0-8
+# range of sessions present for = 2-42
+indiv_sessions <- cleaning_longterm %>%
+  group_by(indiv) %>%
+  summarise(
+    session.per.indiv = n_distinct(observation.id),
+    total.engage.per.indiv = sum(engagement))
+
+# ------------------------------------------------------------ 
+# n sessions = 42
+length(unique(cleaning_longterm$observation.id))
+
+# ------------------------------------------------------------ 
+# n dates = 39
+length(unique(cleaning_longterm$daten))
+
+# ------------------------------------------------------------ 
+# n dates per season
+# dry = 25. wet = 14
+season_dates <- cleaning_longterm %>%
+  group_by(season) %>%
+  summarise(
+    dates.per.season = n_distinct(daten))
+
+
+```
+
+
 # Running GLMMs
+## VIF check
+
+```{r vif}
+
+library(car)
+
+# have to fit a basic model without random effects for VIFs
+model <- lm(engagement ~ precip_sum_6mnth_scale + temp_mean_6mnth_scale + age + sex,
+            data = cleaning_longterm)
+
+vif(model)
+
+# looking collinear 
+# >5 for both temp and precip - going to remove temp, less indicative of ecology 
+
+```
+
 ## Engagement
 
 ```{r glmms}
 
-# the 30 and 90 days exclude today, so could run today for behaviour
+# the 30 and 90 days do not include today, so could run today for behaviour
 # though would still likely have correlated weather with yesterday
 
 # if want to use baseline.engagement, need to calculate it from a large source of data, not exactly the same one that I'm analysing here
 
+# including temp and rain as a random slope which individual cleaning engagement might respond differently to
+# i.e. the same way that they responded differently to eggs
+
 # engagement
-longterm_engagement <- glmmTMB(cbind(successes, fails) ~ temp_mean_30d_scale * precip_sum_30d_scale
-                               + sex + age + (1 | indiv), 
-                               family = binomial,
-                               data = cleaning_longterm)
-summary(longterm_engagement)
+longterm_engagement_30 <- glmmTMB(engagement ~ precip_sum_30d_scale +
+                             sex + age + (1 | indiv), 
+                             family = binomial,
+                             data = cleaning_longterm)
+summary(longterm_engagement_30)
+
 # interaction effect not sig
 # but sig more engagement on hotter days and on wetter days 
 # so this suggests that warm days during the rainy season lead to increased cleaning
-# theoretically these are days when there are more abundant alternative resources 
+# theoretically these are days when there are more abundant alternative resources
+# which means... some individuals still clean on drier, colder days - but there's an overall increase on warmer wetter
 
-plot(ggpredict(longterm_engagement, terms = c("precip_sum_30d_scale", "temp_mean_30d_scale")))
+
+## we want adult inverts - so 12 months?
+# Marshall et al used 12 months as an indicator of ecological conditions
+# 60 days - to avoid entering another breeding attempt 
+# 6 months - to look at invert life span and effects on how well they do??
+# but then issues around start of a new season?
+# check insect lifespan and development
+
+longterm_engagement_60 <- glmmTMB(engagement ~ precip_sum_60d_scale +
+                               sex + age + (1 | indiv), 
+                               family = binomial,
+                               data = cleaning_longterm)
+summary(longterm_engagement_60)
+
+
+longterm_engagement_6mnth <- glmmTMB(engagement ~ precip_sum_6mnth_scale +
+                               sex + age + (1 | indiv), 
+                               family = binomial,
+                               data = cleaning_longterm)
+summary(longterm_engagement_6mnth)
+
+# want to avoid overlap with previous period of data collection for cleaning?
+
+```
+
+
+### Weather slopes
+```{r random slopes like eggs}
+# with random slopes for weather - need more data before can do this
+longterm_engagement_slopes <- glmmTMB(cbind(successes, fails) ~ precip_sum_6mnth_scale + sex + age + 
+                               (1 + precip_sum_6mnth_scale | indiv), 
+                               family = binomial,
+                               data = cleaning_longterm)
+summary(longterm_engagement_slopes)
+
+plot(ggpredict(longterm_engagement, terms = c("precip_sum_6mnth_scale", "temp_mean_30d_scale")))
 
 ```
 
@@ -842,19 +1067,9 @@ plot(ggpredict(longterm_engagement, terms = c("precip_sum_30d_scale", "temp_mean
 
 ```{r duration}
 
-# create a dataset which just has cleaning durations > 0 
-# i.e. to only investigate indivs which clean
-cleaning_longterm_dur <- cleaning_longterm[cleaning_longterm$indiv.dur.per.session > 0, ]
-
-# was getting warnings so scaling the continuous variables
-cleaning_longterm_dur$precip_sum_30d_scale <- scale(cleaning_longterm_dur$precip_sum_30d)
-cleaning_longterm_dur$temp_mean_30d_scale <- scale(cleaning_longterm_dur$temp_mean_30d)
-cleaning_longterm_dur$age_scale <- scale(cleaning_longterm_dur$age)
-
 # glmm for duration
 # offset by length of session
-longterm_duration <- glmmTMB(indiv.dur.per.session ~ precip_sum_30d_scale * temp_mean_30d_scale 
-                             + age_scale + sex 
+longterm_duration <- glmmTMB(indiv.dur.per.session ~ precip_sum_6mnth_scale + age_scale + sex 
                              + offset(log(observation.duration)) + (1 | indiv),
                                     family = Gamma(link = "log"), 
                                     data = cleaning_longterm_dur)
@@ -864,7 +1079,7 @@ summary(longterm_duration)
 ```
 
 ## Group effect models
-*No effect of weather on any of these variables. Also ran ~ season, and no effect their either.*
+*No effect of weather on any of these variables. Also ran ~ season, and no effect there either.*
 
 ```{r group data}
 
@@ -872,30 +1087,40 @@ summary(longterm_duration)
 # mean mongoose duration
 # length of cleaning sessions
 
-# does proportion of mongooses in the pack engaging vary with weather in 30 days prior?
-prop_engagement <- glmmTMB(prop.mongooses.engage.date ~ precip_sum_30d_scale * temp_mean_30d_scale, 
+# does proportion of mongooses in the pack engaging vary with weather in 6mnth / 30d prior?
+prop_engagement <- glmmTMB(prop.mongooses.engage.date ~ precip_sum_6mnth_scale, 
                                     family = binomial,
                                     data = daily_longterm)
 summary(prop_engagement)
 # no effect of weather on proportion of geese engaging
 
+prop_engagement_30 <- glmmTMB(prop.mongooses.engage.date ~ precip_sum_30d_scale, 
+                                    family = binomial,
+                                    data = daily_longterm)
+summary(prop_engagement_30)
+# no effect of weather on proportion of geese engaging
+
+
 # does length of cleaning session depend on weather?
-length_session <- glmmTMB(mean.session.length ~ precip_sum_30d_scale * temp_mean_30d_scale,
+length_session <- glmmTMB(mean.session.length ~ precip_sum_6mnth_scale,
                                     family = Gamma(link = "log"), 
                                     data = daily_longterm)
 summary(length_session)
 # no effect for length of a cleaning session
 
 # does average mongoose duration across a day vary with weather?
-mean_mongoose_duration <- glmmTMB(mean.cleaning.dur ~ precip_sum_30d_scale * temp_mean_30d_scale + 
-                                    offset(log(observation.duration)),
+mean_mongoose_duration <- glmmTMB(mean.cleaning.dur ~ precip_sum_6mnth_scale +
+                                    offset(log(mean.session.length)), # rather than obs.duration because this is across days not sessions
                                     family = Gamma(link = "log"), 
                                     data = daily_longterm)
 summary(mean_mongoose_duration)
-# no interaction effect
-# precip and temp both sig pos 
-# i.e. mongooses clean for longer, even with offset, when it's been wetter and warmer
-# suggests that cleaning a luxury
+
+# season?
+mean_mongoose_duration_season <- glmmTMB(mean.cleaning.dur ~ season +
+                                    offset(log(mean.session.length)), # rather than obs.duration because this is across days not sessions
+                                    family = Gamma(link = "log"), 
+                                    data = daily_longterm)
+summary(mean_mongoose_duration_season)
 
 
 library(DHARMa)
@@ -903,10 +1128,190 @@ sim_res <- simulateResiduals(mean_mongoose_duration)
 plot(sim_res) # looks fine - all n.s.
 
 # plotting to see what it looks like
-ggplot(daily_longterm, aes(x = temp_mean_30d_scale, y = mean.cleaning.dur)) +
+ggplot(daily_longterm, aes(x = precip_sum_6mnth_scale, y = mean.cleaning.dur)) +
   geom_point() +
   geom_smooth(method = "loess") +
   theme_minimal()
 
 ```
+
+
+# Sessions per season
+*Can only do once have looked at all sessions in a time period. This subset does not show all data.*
+
+```{r number of sessions}
+
+# I want to look at number of sessions in rainy vs dry weather 
+# so get number of sessions per week and month and then look at count ~ rainfall
+
+glimpse(cleaning_longterm) # useful for seeing columns when there are too many
+
+# get columns for month and week
+cleaning_longterm1 <- cleaning_longterm %>%
+  mutate(
+  year_month = month(date), # floor_date assigns first day of the month_year to that whole month
+    year_week = week (date))
+
+# bring in number of sessions per week
+sessions_by_week <- cleaning_longterm1 %>%
+  group_by(year_week) %>%
+  summarise(sessions.week = n_distinct(observation.id),
+             season = first(season),   # one season label per week
+            .groups = "drop")
+
+# get weekly rainfall
+rainfall_by_week <- cleaning_longterm1 %>%
+  group_by(year_week) %>%
+  summarise(
+    rainfall.week = sum(precip_today, na.rm = TRUE),
+    .groups = "drop")
+  
+
+# left join
+sessions_by_week <- sessions_by_week %>%
+  left_join(rainfall_by_week, by = "year_week")
+
+# model
+sessions_model <- glmmTMB(sessions.week ~ rainfall.week,
+                           family = poisson,
+                           data = sessions_by_week)
+summary(sessions_model)
+
+# then check overdispersion
+performance::check_overdispersion(sessions_model)
+
+```
+
+
+# Basic graphs
+
+```{r basic graphs}
+
+glimpse(cleaning_longterm)
+
+par(mfrow = c(1, 2))
+
+# engagement and duration ~ rainfall
+plot(cleaning_longterm$engagement ~ cleaning_longterm$precip_sum_60d,
+     xlab = "Total rainfall over last 60 days", ylab = "Cleaning engagement",
+     pch = 19) 
+
+plot(cleaning_longterm$indiv.dur.per.session ~ cleaning_longterm$precip_sum_60d,
+     xlab = "Total rainfall over last 60 days", ylab = "Cleaning duration",
+     pch = 19)
+
+
+# engagement and duration ~ season
+boxplot(cleaning_longterm$engagement ~ cleaning_longterm$season,
+        xlab = "Season", ylab = "Cleaning engagement")
+boxplot(cleaning_longterm$indiv.dur.per.session ~ cleaning_longterm$season,
+        xlab = "Season", ylab = "Cleaning duration")
+
+```
+
+# ggplots
+
+```{r ggplots}
+
+# model-based predicted probability curve, using GLMM
+pred_engagement <- ggpredict(longterm_engagement_6mnth, terms = "precip_sum_6mnth_scale [all]")
+
+ggplot(pred_engagement, aes(x = x, y = predicted)) +
+  geom_ribbon(aes(ymin = conf.low, ymax = conf.high), alpha = 0.15, fill = "steelblue") +
+  geom_line(colour = "steelblue", linewidth = 1) +
+  geom_jitter(data = cleaning_longterm, aes(x = precip_sum_6mnth_scale, y = engagement),
+              height = 0.03, alpha = 0.1, inherit.aes = FALSE) +
+  labs(x = "6 month rainfall (scaled)", y = "Predicted probability of engagement") +
+  theme_minimal()
+
+
+ggplot(cleaning_longterm, aes(x = precip_sum_30d, y = engagement, colour = season)) +
+  geom_jitter(height = 0.05, alpha = 0.15) +
+  geom_smooth(method = "glm", method.args = list(family = "binomial")) +
+    labs(x = "30-day rainfall", y = "Individual engagement") +
+  theme_minimal()
+
+
+ggplot(cleaning_longterm_dur, aes(x = precip_sum_30d, y = indiv.dur.per.session, colour = season)) +
+  geom_jitter(height = 0.05, alpha = 0.15) +
+  geom_smooth(method = "glm", method.args = list(family = "Gamma")) +
+    labs(x = "30-day total rainfall", y = "Individual duration") +
+  theme_minimal()
+
+
+# ------------------------------------------------------------
+# proportion of the group who engaged in each season
+daily_longterm %>%
+  group_by(season) %>%
+  summarise(
+    mean_prop_engaged = mean(prop.mongooses.engage.date, na.rm = TRUE), # gets mean of mean prop engagement per season
+    n = n(),     # number of dates
+    se = sd(prop.mongooses.engage.date, na.rm = TRUE) / sqrt(n), # standard error of engagement across dates to give error bars 
+    .groups = "drop"
+  ) %>%
+  ggplot(aes(x = season, y = mean_prop_engaged, fill = season)) + # fill needs to go here inside aesthetic to match to season
+  geom_col(width = 0.5) + # previously fill was here - fill = "steelblue", 
+  geom_errorbar(aes(ymin = mean_prop_engaged - se, ymax = mean_prop_engaged + se), width = 0.15) +
+    scale_fill_manual(values = c("dry" = "#D9A441", "wet" = "#4A8FB8")) + 
+  labs(x = "Season", y = "Mean proportion of group engaging per session") +
+  theme_minimal()
+
+
+# ------------------------------------------------------------
+# mean duration per session per season
+
+
+```
+
+
+# Graphs like eggsperiment
+*Hold off on these until you have the full dataset! Cf section on "availability" above.*
+
+```{r graphs}
+# thanks Claude for editing the eggsperiment version of this graph
+# these graphs are for individual cleaning engagement response according to a) rainfall and b) temperature 
+
+# get random effects from the weather engagement model
+ranef_climate <- ranef(longterm_engagement_slopes)$cond$indiv %>%
+  rownames_to_column("indiv") %>%
+  rename(baseline_deviation = `(Intercept)`,
+         precip_slope_deviation = precip_sum_60d_scale)  
+
+# population-level intercept and slope
+pop_intercept    <- fixef(longterm_engagement_slopes)$cond["(Intercept)"]
+pop_precip_slope <- fixef(longterm_engagement_slopes)$cond["precip_sum_60d_scale"]
+
+# individual-specific values = population value + individual deviation
+random_effects_climate <- ranef_climate %>%
+  mutate(individual_precip_effect = pop_precip_slope + precip_slope_deviation,
+         baseline_cleaning        = pop_intercept + baseline_deviation,
+         baseline_group = ifelse(baseline_cleaning > median(baseline_cleaning),
+                                  "High baseline", "Low baseline"))
+
+# the plots
+
+# plot individual cleaning with rain
+ggplot(random_effects_climate, aes(x = reorder(indiv, individual_precip_effect),
+                                    y = individual_precip_effect,
+                                    fill = baseline_group)) +
+  geom_col() +
+  geom_hline(yintercept = 0, linetype = "dashed", colour = "red") +
+  geom_hline(yintercept = pop_precip_slope, linetype = "dashed", colour = "blue", alpha = 0.7) +
+  coord_flip() +
+  scale_fill_manual(values = c("High baseline" = "#E07B39", "Low baseline" = "#5B8DB8")) +
+  scale_y_continuous(labels = scales::number_format(accuracy = 0.01)) +
+  labs(title = "Individual Responses to 30-day Rainfall",
+       subtitle = "Red line = no effect | Blue line = population average",
+       x = "Individual",
+       y = "Effect of 30-day Rainfall on Cleaning Engagement (log-odds)",
+       fill = "Baseline cleaner") +
+  theme_minimal(base_size = 12) +
+  theme(panel.grid.major.y = element_blank(),
+        panel.grid.minor    = element_blank(),
+        axis.text.y         = element_text(size = 8))
+
+
+
+```
+
 

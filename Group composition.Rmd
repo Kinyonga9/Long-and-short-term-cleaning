@@ -2,10 +2,12 @@
 title: "Group composition"
 author: "Leela Channer"
 date: "2026-06-16"
+required: life history file, weights, escorting, babysitting, grooming
 output: html_document
 editor_options: 
   markdown: 
     wrap: 72
+  chunk_output_type: console
 ---
 
 What this script does: 1. extracts IDs, start and end dates from the
@@ -22,6 +24,21 @@ date. Need to obtain oestrus/pregnancy data.*
 Habituation \~ age, continuous or categorical?* *Do we want to filter
 habituation by age, e.g. starting from 6 months?*
 
+# Opening libraries needed
+
+```{r run libraries}
+
+library(knitr)
+library(dplyr)
+library(ggplot2)
+library(tidyverse)
+library(lme4)
+library(nasapower)
+library(glmmTMB)
+library(ggeffects)
+
+```
+
 # Import CSV extracted from database
 
 ```{r import CSV extracted from database}
@@ -29,7 +46,11 @@ habituation by age, e.g. starting from 6 months?*
 # import life history
 # this is all packs start 2005-April 2026
 # in Excel it was ordered chronologically and had daten column added
-lh <- read.csv("C:/Users/kinyonga/Desktop/All Mongoose Files/Admin/life_history_2005-2026.csv", header=T, stringsAsFactors=F) 
+
+# just 1B
+# lh <- read.csv("C:/Users/kinyonga/Desktop/All Mongoose Files/Admin/life_history_2005-2026.csv", header=T, stringsAsFactors=F) 
+
+lh <- read.csv("C:/Users/kinyonga/Desktop/All Mongoose Files/Admin/life_history_2005-2026_allpacks.csv", header=T, stringsAsFactors=F) 
 
 # make lower case
 names(lh)<-tolower(names(lh))
@@ -107,25 +128,49 @@ start.end$birth.daten<-ifelse(is.na(start.end$birth.daten),0,start.end$birth.dat
 # Get group composition for dates of interest
 
 ## Obtain dates of interest
-
+### Mean pack size dates
 ```{r select dates required}
 # for instance, here creating a list of dates of interest
-
-# Nov-Dec 2022
+# dates for mean pack size
 dates_list <- c(
-  "16/11/2022",
-  "05/12/2022",
-  "11/11/2022",
-  "17/11/2022",
-  "18/11/2022",
-  "21/11/2022",
-  "23/11/2022",
-  "29/11/2022",
-  "30/11/2022",
-  "02/12/2022",
-  "03/12/2022",
-  "05/12/2022",
-  "06/12/2022")
+  "01/01/2006",
+  "01/06/2006",
+  "01/01/2007",
+  "01/06/2007",
+  "01/01/2008",
+  "01/06/2008", 
+  "01/01/2009",
+  "01/06/2009",
+  "01/01/2010",
+  "01/06/2010",
+  "01/01/2011",
+  "01/06/2011",
+  "01/01/2012",
+  "01/06/2012",
+  "01/01/2013",
+  "01/06/2013",
+  "01/01/2014",
+  "01/06/2014",
+  "01/01/2015",
+  "01/06/2015",
+  "01/01/2016",
+  "01/06/2016", 
+  "01/01/2017",
+  "01/06/2017",
+  "01/01/2018",
+  "01/06/2018",
+  "01/01/2019",
+  "01/06/2019",
+  "01/01/2020",
+  "01/06/2020",
+  "01/06/2021",
+  "01/01/2021",
+  "01/06/2022",
+  "01/01/2022",
+  "01/06/2023",
+  "01/01/2024",
+  "01/01/2025",
+  "01/06/2025")
 
 # convert to date format
 dates_posix <- as.Date(dates_list, format = "%d/%m/%Y")
@@ -133,44 +178,100 @@ dates_posix <- as.Date(dates_list, format = "%d/%m/%Y")
 # and then to to daten
 daten_vals  <- as.numeric(dates_posix) + 25569  # converts R date origin (1970) to Excel origin (1900)
 
+# create the data frame of dates, per pack
+# list of packs
+unique(lh$pack)
+
+# packs
+packs <- c("1U", "1X", "1B", "1R", "44", "1W", "1V", "43", "",   "36", "40", "42", "41",
+ "39", "38", "1T", "33", " 1R"," 38","37", "1S", " 33","7A", "1H", "19", "35",
+"27", "1Q", "26", "34", "24", "32", "31", "7C", "28", "19A","30", "29", "25",
+"11", "2",  "7AB","7AA","4B", "17", "1HA","23", "21", "4E", "22", "20", "15A",
+ "14A","15", "18", "1P", "14B","1O", "11C","11D","4D", "13", "16", "4C", "11A",
+ "11B","1N", "1K", "2B", "12")
+
+# data frame
 sample.dates <- data.frame(
-  sample.event = 1:length(dates_list),
   date         = dates_list,
   daten        = daten_vals,
-  pack         = "1B",                          # creates column for pack 1B
-  stringsAsFactors = FALSE)
+  stringsAsFactors = FALSE) %>%
+  crossing(pack = packs) %>%                    # creates every combination of date x pack
+  arrange(pack, daten) %>%                      # sort by pack then date
+  mutate(sample.event = 1:n())                  # renumber sample events after expansion
 
+```
 
-##### ---------------------------------------------------------------------- #####
-##### OR USE DATES FROM A SPECIFIC FILE
-##### ---------------------------------------------------------------------- #####
+### All cleaning dates
+``` {r }
 
-longterm.dates <- boris_longterm %>%
-  dplyr::select("Observation id", "Observation date", "Observation duration", "Media duration (s)", "Subject", "Behavior", "Behavior type", "Time", "Comment")
-
-# change names of columns
-names(longterm.dates)[c(1, 2, 3, 4, 5, 6, 7, 8, 9)] <- c("observation.id", "daten", "observation.duration", "media.duration", "indiv", "behaviour", "behaviour.type", "time", "comment")
+# list_all_cleaning_dates - from All cleaning.Rmd
 
 # add sample.event column (unique ID per row)
-longterm.dates$sample.event <- 1:nrow(longterm.dates)
-longterm.dates$pack <- "1B"
+list_all_cleaning_dates$sample.event <- 1:nrow(list_all_cleaning_dates)
+list_all_cleaning_dates$pack <- "1B"
 
 # remove duplicates (each indiv appears several times in these dates)
-sample.dates <- longterm.dates[, c("sample.event", "daten", "pack")] %>%
+sample.dates <- list_all_cleaning_dates[, c("sample.event", "daten", "pack")] %>%
   distinct(daten, .keep_all = TRUE) %>%
   mutate(sample.event = 1:n())  # renumber sample events
 
 # convert to numeric date
-sample.dates$date <- as.Date(sample.dates$daten)
-sample.dates$daten <- as.numeric(as.Date(sample.dates$daten)) + 25569
+sample.dates <- sample.dates %>%
+    mutate(date = as.Date(daten, origin = "1899-12-30"))
 
 # + 25569 converts from R's date numbering system to Excel's.
 # R counts since 1970-01-01
 # Excel counts since 1899-12-30
 
-# check
-nrow(sample.dates$daten)
-nrow(sample.dates$date)
+
+
+```
+
+## Add month, year cols
+```{r }
+start.end <- start.end %>%
+  mutate(date = as.Date(start.daten, origin = "1899-12-30"), # add a date column
+         month = month(date), 
+         year = year(date))
+
+```
+
+## Zombie mongooses
+
+```{r restarts}
+
+# who is alive 
+start.end %>% 
+  filter(end.daten == 50000, pack == "1B") %>% 
+  select(indiv, pack, start.daten, end.daten)
+
+# these two are the only two in the data base for 1B which are restarts because of name changes
+# changing the names
+start.end$indiv[start.end$indiv == "BM1019"] <- "BM1022"
+start.end$indiv[start.end$indiv == "BM1017"] <- "BM1021"
+
+# check how many times this indivs appear in specific columns
+# start.end %>% filter(indiv %in% c("BM1022", "BM1021")) %>%
+#  select(indiv, pack, start.daten, start.code, birth.daten, end.daten, end.code)
+
+# remove NUMARK
+# start.end <- start.end[start.end$start.code != "NUMARK", ]
+
+# if an individual has more than 1 start date, I need to assign the 
+
+# assign approx end dates for now
+start.end$em.or.death[start.end$indiv == "BM999"] <- 44788 # midway of next & previous em/deaths in "missing" spreadsheet
+start.end$em.or.death[start.end$indiv == "BM998"] <- 44788 # midway of next & previous em/deaths in "missing" spreadsheet
+# start.end$em.or.death[start.end$indiv == "BF964"] <- 
+# start.end$em.or.death[start.end$indiv == "BM981"] <- 
+# start.end$em.or.death[start.end$indiv == "BF951"] <- 
+# start.end$em.or.death[start.end$indiv == "BF944"] <- 
+start.end$em.or.death[start.end$indiv == "BM1001"] <- 44749 # eviction on this date, which a sibling left during
+start.end$em.or.death[start.end$indiv == "BF1008"] <- 45153 # eviction on this date, which a sibling left during
+
+
+start.end$em.or.death[start.end$indiv == "BF1037"] <- 45486 # evicted to 1U on this date, glitching in database
+
 ```
 
 ## Get group comp
@@ -178,7 +279,7 @@ nrow(sample.dates$date)
 ```{r group comp}
 
 # create group.comp
-group.comp <- data.frame()
+group.comp.all.packs <- data.frame()
 
 # each row = 1 individual alive on that date
 for (i in 1:nrow(sample.dates)) {
@@ -201,50 +302,49 @@ for (i in 1:nrow(sample.dates)) {
       stringsAsFactors = FALSE
     )
 
-    group.comp <- rbind(group.comp, temp)
+    group.comp.all.packs <- rbind(group.comp.all.packs, temp)
   }
 }
 
 ```
 
-## Fix RESTARTS
-
-``` {r restarts}
-
-# who is alive 
-start.end %>% filter(end.daten == 50000, pack == "1B") %>% select(indiv, pack, start.daten, end.daten)
-
-# these two are the only two in the data base for 1B which are restarts because of name changes
-# changing the names
-start.end$indiv[start.end$indiv == "BM1019"] <- "BM1022"
-start.end$indiv[start.end$indiv == "BM1017"] <- "BM1021"
-
-```
-
-
 ## Sex and age
+
 *To find group size, look at sample.dates object.* 
 *To see IDs of who's in the group, look at group.comp.*
 
 ```{r sex and age}
 
 # match sex
-group.comp$sex<-start.end$sex[match(group.comp$indiv,start.end$indiv)]
+group.comp.all.packs$sex<-start.end$sex[match(group.comp.all.packs$indiv,start.end$indiv)]
 
 # match DOB and calculate age
-str(group.comp)
-group.comp$daten<-as.numeric(group.comp$daten) # as numeric
+# make numeric
+str(group.comp.all.packs)
+group.comp.all.packs$daten<-as.numeric(group.comp.all.packs$daten)
 
-group.comp$dob<-start.end$birth.daten[match(group.comp$indiv,start.end$indiv)]
-group.comp$dob<-as.numeric(group.comp$dob) # as numeric
+# date of birth 
+group.comp.all.packs$dob<-start.end$birth.daten[match(group.comp.all.packs$indiv,start.end$indiv)]
+group.comp.all.packs$dob<-as.numeric(group.comp.all.packs$dob) # as numeric
 
-group.comp$age<-group.comp$daten-group.comp$dob
-group.comp$age_months <- group.comp$age / 30 # this is to get age in approximate months
+# age
+group.comp.all.packs$age<-group.comp.all.packs$daten-group.comp.all.packs$dob
+
+# get age in approximate months
+group.comp.all.packs$age_months <- group.comp.all.packs$age / 30 
+
+# age category
+group.comp.all.packs <- group.comp.all.packs %>% 
+  mutate(age_category = case_when(
+         age >= 0 & age <= 29 ~ "in.den",
+         age >= 30 & age <= 90 ~ "pup",
+         age > 90 & age <= 180 ~ "juv",
+         age > 180 & age <= 365 ~ "subadult",
+         age > 365 ~ "adult"))
+
 
 ## match death/em
-group.comp$em.or.death<-start.end$end.daten[match(group.comp$indiv,start.end$indiv)]
-
-
+group.comp.all.packs$em.or.death<-start.end$end.daten[match(group.comp.all.packs$indiv,start.end$indiv)]
 
 
 #### ----------------------------------------------- ####
@@ -257,43 +357,503 @@ group.comp$em.or.death<-start.end$end.daten[match(group.comp$indiv,start.end$ind
 
 # get the number of individuals in the group at the sample date (group size = individuals >6m)
 for(i in 1:length(sample.dates$sample.event)){
-  sample.dates$group.size[i]<-length(group.comp$indiv # creates a new column (called group.size) within the sample.dates data set, which is comprised of all those listed as indivs in group.comp
-                      [which(group.comp$sample.event==sample.dates$sample.event[i] # does the above for the sample events
-                             & group.comp$age>(365/2))]) # this is all individuals > 6 months old, ie 365 / 2
+  sample.dates$group.size[i]<-length(group.comp.all.packs$indiv # creates a new column (called group.size) within the sample.dates data set, which is comprised of all those listed as indivs in group.comp.all.packs
+                      [which(group.comp.all.packs$sample.event==sample.dates$sample.event[i] # does the above for the sample events
+                             & group.comp.all.packs$age>(365/2))]) # this is all individuals > 6 months old, ie 365 / 2
 }
 
 # final check to remove any duplicate occurrences of indivs on same date
-group.comp <- group.comp %>% distinct(indiv, daten, age, sex, .keep_all = TRUE)
+group.comp.all.packs <- group.comp.all.packs %>% distinct(indiv, daten, age, sex, .keep_all = TRUE)
 
 # confirm?
-group.comp %>% count(indiv, daten) %>% filter(n > 1)
+group.comp.all.packs %>% count(indiv, daten) %>% filter(n > 1)
 
 ```
-
-## Subset to 1B
-
-```{r subset to 1B}
-group.comp.1B<-group.comp[group.comp$pack=="1B",]
-
-print(group.comp.1B)
-
-```
-
 
 ## Add pack size
 
 ```{r pack size}
 
- group.comp <- group.comp %>%
-  group_by(date) %>%
+# pack size for all ages
+ group.comp.all.packs <- group.comp.all.packs %>%
+  group_by(date, pack) %>%
   mutate(pack.size = n()) %>%  # n() counts the number of rows in the group
   ungroup() # need to ungroup!!
 
+
+# pack size for adults (> 6 months)
+group.comp.all.packs <- group.comp.all.packs %>%
+  group_by(date, pack) %>%
+  mutate(pack.size.adults = sum(age >= 182.5, na.rm = TRUE)) %>%
+  ungroup()
+
+
 ```
 
+## Separate 1B
+```{r subset to 1B}
+
+group.comp <- group.comp.all.packs[group.comp.all.packs$pack=="1B",]
+
+# print(group.comp.1B)
+
+```
+
+# Group metrics
+```{r}
+# mean pack size for all groups, measured in Jan and June each year 2005-2025
+# and range and SE
+# this is PER DATE and for adults
+
+group.comp.all.packs %>%
+  distinct(date, pack, pack.size.adults) %>% # get unique by pack, date, pack size
+  filter(pack != "1B") %>%                   # remove 1B
+  summarise(
+    mean_pack_size = mean(pack.size.adults, na.rm = TRUE),
+    n              = n(),
+    se_pack_size   = sd(pack.size.adults, na.rm = TRUE) / sqrt(n),
+    sd_pack_size   = sd(pack.size.adults),
+    min = min(pack.size.adults),
+    max = max(pack.size.adults)
+  )
+
+# mean = 11.6
+# standard error = 0.38
+# standard deviation = 7.9
+# min = 1
+# max = 38
+
+# 1B only
+# overall
+group.comp.all.packs %>%
+  distinct(date, pack, pack.size.adults) %>%
+  filter(pack == "1B") %>%
+  summarise(
+    mean_pack_size = mean(pack.size.adults, na.rm = TRUE),
+    n              = n(),
+    se_pack_size   = sd(pack.size.adults, na.rm = TRUE) / sqrt(n),
+    sd_pack_size   = sd(pack.size.adults),
+    min = min(pack.size.adults),
+    max = max(pack.size.adults)
+  )
+
+# mean = 24.9
+# se = 2
+# sd = 12
+# 4-61
+
+class(group.comp.all.packs$date)
+range(group.comp.all.packs$date, na.rm = TRUE)   # confirm what dates are actually in there
+
+# THEN 1B for different time periods
+group.comp.all.packs %>%
+  distinct(date, pack, pack.size.adults) %>%
+  filter(pack == "1B") %>%
+  mutate(date = as.Date(date, format = "%d/%m/%Y"),
+         time.period = case_when( # create a new column for time period, with the two windows
+    date >= as.Date("2005-01-01") & date < as.Date("2012-12-01") ~ "2005-2012",
+    date >= as.Date("2018-12-01") & date <= as.Date("2025-12-01") ~ "2018-2025"
+  )) %>%
+  filter(!is.na(time.period)) %>% # drop years with NA
+  group_by(time.period) %>% # group by time window
+  summarise(
+    mean_pack_size = mean(pack.size.adults, na.rm = TRUE),
+    n              = n(),
+    se_pack_size   = sd(pack.size.adults, na.rm = TRUE) / sqrt(n),
+    sd_pack_size   = sd(pack.size.adults),
+    min = min(pack.size.adults),
+    max = max(pack.size.adults),
+    .groups = "drop" # remove grouping
+  )
+
+# mean pack size 2005-2012 = 16.64, SE = 2, SD = 7.5, 4-32
+# 2018-2025 = 36.9, SE = 4, SD = 13.9, 15-61
+
+# THEN NEED TO ASSIGN EACH PACK A QUALIFIER OF "NEAR VILLAGE" OR "OUTSIDE"
+
+
+```
+
+# Nat hist data
+## Pups present
+```{r pups on}
+
+# Proportion of obs where 3 or 8 week olds are present | proportion where they engage | number of adults present
+
+# create a column which says yes/no were there pups around < 12 weeks (90 days) in the pack
+group.comp <- group.comp %>%
+  group_by(date, pack) %>% # group by date and pack so that I'm checking within each pack on each date for presence of pups, rather than whether ANY pack has pups
+  # use ifelse for yes/no, rather than case_when
+  mutate(pups.present = ifelse(any(age >= 30 & age <= 90, na.rm = TRUE), "yes", "no"),
+         pup.3weeks.present = ifelse(any(age >= 18 & age <= 24, na.rm = TRUE), "yes", "no")) %>% # including any() means this looks at whole pack, rather than checking against each indiv's age
+  # need to use & rather than comma, which does 'or' (and thus would be always true basically)
+  ungroup()
+
+# the above is then joined to cleaning_longterm
+
+# total pups in group and total pups on 
+pups_cleaning <- longterm_merge %>% 
+  group_by(observation.id) %>%
+  mutate(total.pups.on = sum(age_category=="pup" & indiv.dur.per.session >0.01, na.rm = TRUE),
+         total.pups.present = sum(pups.present == "yes", na.rm = TRUE),
+         pups.on.binary = ifelse(any(total.pups.on > 0), "yes", "no")) %>%
+           ungroup()
+
+# count number obs where pups present and on
+n_distinct(pups_cleaning$observation.id[pups_cleaning$pups.on.binary == "yes"], ) # 6 obs with pups on
+n_distinct(pups_cleaning$observation.id[pups_cleaning$pups.present == "yes"], ) # 38 obs with pups present
+# 6 / 38 = 0.157
+
+```
+
+## Initiators
+```{r initiator}
+
+# get who initiates a session, to answer if ever a pup
+pups_initiator <- pups_cleaning %>%
+  group_by(observation.id) %>% # group by obs ID first
+  filter(min(on.timecode, na.rm = TRUE) > 0.01) %>% # then filter to only obs where we have the start
+  mutate(min.timecode = min(on.timecode, na.rm = TRUE), # create column for min timecode
+         role = case_when(
+           on.timecode == min.timecode ~ "initiator",
+           on.timecode != min.timecode ~ "subsequent")) %>%
+    ungroup()
+
+# count rows where role = initiator and age_category = pup
+# first get total obs
+n_distinct(pups_initiator$observation.id) # 25 observations
+sum(pups_initiator$role == "initiator" & pups_initiator$age_category == "pup", na.rm = TRUE) # 0 pups
+  
+# get table for all age categories
+table(pups_initiator$age_category[pups_initiator$role == "initiator"]) # adults 17, subadults 8
+
+```
+
+# Pups and litters per month
+```{r pups and litters per pack}
+
+# use start.end as this has all packs and BORN codes
+# filter to just BORN codes
+start.end.born <- start.end %>%
+  distinct(litter, indiv, date, month, year, start.code, pack) %>%
+  filter(start.code == "BORN")
+
+# get litters per pack per month per year
+litters_per_pack <- start.end.born %>%
+  filter(!is.na(litter)) %>%
+  arrange(pack, year, month, date) %>% # arrange by earliest date first
+  group_by(month, year, pack) %>% 
+  slice(1) %>% # keeps first litter per pack per month per year
+  summarise(litters.month = n_distinct(litter),
+            .groups = "drop")
+
+# get a list of all packs
+all_packs <- unique(start.end.born$pack)
+
+# get a grid to get all months, so can include months with 0 litters
+all_months_packs <- expand.grid(
+  month = 1:12, # col for month, 1 to 12
+  year  = min(start.end.born$year):max(start.end.born$year), # years at the start and end of the data
+  pack  = all_packs) # include this for all packs
+
+# first and last year each pack was monitored, so can avoid extraneous zeros
+pack_years <- start.end %>%
+  group_by(pack) %>%
+  summarise(
+    first.year = min(year, na.rm = TRUE),
+    last.year  = max(year, na.rm = TRUE),
+    .groups = "drop")
+
+# join litters per pack with the grid, filling empty cells with zeros
+# zeros after pack extinction are filled with NAs
+start.end.born2 <- all_months_packs %>%
+  left_join(litters_per_pack, by = c("month", "year", "pack")) %>%
+  left_join(pack_years, by = "pack") %>%
+  mutate(
+    litters.month = case_when(
+      year < first.year ~ NA_real_,   # before pack was monitored
+      year > last.year  ~ NA_real_,   # after pack dropped out
+      TRUE              ~ replace_na(litters.month, 0)),  # within range: fill with 0
+    month.name = factor(month.abb[month], levels = month.abb))
+
+# get PUPS per litter - this does not get joined to the grid, as no pups where no litters
+pups_per_litter <- start.end.born %>%
+  filter(!is.na(litter)) %>% # remove NA litters
+  group_by(month, year, pack) %>% # litter per month per year per pack
+  summarise(pups.litter = n_distinct(indiv),  # total pups within each litter
+            .groups = "drop") %>%
+    mutate(month.name = factor(month.abb[month], levels = month.abb)) # making factor so not viewed as order numbers
+
+# so pups_per_litter now has the total number of pups
+# for a given pack | year | month
+# now we need pups | pack | month (across all years)
+
+# join TOTAL PUPS per litter
+start.end.born2 <- start.end.born2 %>%
+  left_join(pups_per_litter, by = c("year", "month", "month.name", "pack"))
+
+start.end.born2 <- start.end.born2 %>% 
+  mutate(pups.litter = replace_na(pups.litter, 0)) # note that 0 here is actually NA
+
+# add in rainfall to see if we can include a trendline across the months 
+# already have daily weather 2005-2025 from original NASA stuff
+# need to pull out the mean per month
+monthly_rainfall <- weather_daily %>%
+  mutate(date = as.Date(daten, origin = "1899-12-30"), # add a date column
+         month = month(date), 
+         year = year(date)) %>%
+  group_by(year, month) %>%
+  summarise(sum.rain.month = sum(precip, na.rm = TRUE), # total rain, grouped by month
+            .groups = "drop")
+
+# join in rainfall 
+start.end.born2 <- start.end.born2 %>%
+  left_join(monthly_rainfall, by = c("year", "month")) # need to include together within c() otherwise views the second argument (here, month) as separate and only joins on year, creating 2x month columns
+
+# also join weather to pups_per_litter
+# so can look at total pups/litter ~ rain for plot
+pups_per_litter <- pups_per_litter %>%
+  left_join(monthly_rainfall, by = c("year", "month")) 
+
+
+# -------------------------------------------------------- #
+# to look at how 1B differs from other packs, obtain info on whether 1B or not 
+start.end.born2 <- start.end.born2 %>%
+  mutate(is.1B = ifelse(pack == "1B", "1B", "other")) # if pack is 1B, 1B, if not, "other"
+# means it's two options, 1B and everyone else, rather than pack, which is many options
+
+# litters model
+litters_monthly <- glmmTMB(litters.month ~ month.name * is.1B + (1 | year),
+                           family = binomial,
+                           data = start.end.born2)
+summary(litters_monthly)
+# Oct sig more litters 
+
+# pups model
+pups_monthly <- glmmTMB(pups.litter ~ month.name + (1 | year),
+                           family = poisson,
+                           data = pups_per_litter)
+summary(pups_monthly)
+# sig more pups in some months
+
+# to plot, need to group by month again
+# and then create a column with mean litters per month - not total, that's unhelpful as years vary?
+# make sure rainfall is retained - mean rainfall per month, as above
+
+# for "other" packs, group by pack first
+# ie have mean per pack across all years, and then mean across packs 
+# otherwise end up with few rows for 1B and tons for other packs
+litters_by_month <- start.end.born2 %>%
+  filter(pack != "1B") %>%
+  group_by(pack, month.name) %>%
+  summarise(mean.litters.pack = mean(litters.month, na.rm = TRUE),   # mean per pack across years
+            mean.pups.per.litter = mean(pups.litter[pups.litter >0], na.rm = TRUE), # mean per month of mean per litter - only of litters where there were pups
+            mean.rainfall     = mean(sum.rain.month, na.rm = TRUE),
+            .groups = "drop") %>%
+  group_by(month.name) %>%
+  summarise(mean.litters  = mean(mean.litters.pack),                 # then mean across packs
+            mean.pups = mean(mean.pups.per.litter[mean.pups.per.litter >0], na.rm = TRUE),
+            mean.rainfall = mean(mean.rainfall),
+            .groups = "drop")
+
+
+litters_by_month_1B <- start.end.born2 %>%
+  filter(pack == "1B") %>%
+  group_by(month.name) %>%
+  summarise(mean.litters  = mean(litters.month, na.rm = TRUE),
+            mean.pups = mean(pups.litter[pups.litter >0], na.rm = TRUE), # mean per month of mean per litter
+            mean.rainfall = mean(sum.rain.month, na.rm = TRUE),
+            .groups = "drop")
+
+
+```
+
+## Visualising
+### Plots: all except 1B
+```{r }
+
+# this is looking at investment according to the month 
+# e.g. in the dry season, do we see the same number of litters with less pups? 
+# or just fewer litters overall?
+# if bars are the same across months for pups per litter, same investment IF you HAVE a litter
+# if bars are the same across months for litters per month, same investment across months in litters
+
+par(mfrow = c(1, 4))
+# regular plot - litters per month
+ggplot(litters_by_month, aes(x = month.name, y = mean.litters)) + 
+  geom_col(fill = "steelblue") + # need to have a colour or nothing shows up!
+  labs(x = "Months", y = "Mean litters") +
+  theme_minimal()
+
+# regular plot - pups per litter per month
+ggplot(litters_by_month, aes(x = month.name, y = mean.pups.per.litter)) + 
+  geom_col(fill = "steelblue") + 
+  labs(x = "Months", y = "Mean pups per litter") +
+  theme_minimal()
+
+```
+
+### Plots: 1B
+```{r }
+
+
+# this is looking at investment according to the month 
+# e.g. in the dry season, do we see the same number of litters with less pups? 
+# or just fewer litters overall?
+# if bars are the same across months for pups per litter, same investment IF you HAVE a litter
+# if bars are the same across months for litters per month, same investment across months in litters
+
+par(mfrow = c(1, 4))
+# regular plot - litters per month
+ggplot(litters_by_month_1B, aes(x = month.name, y = mean.litters)) + 
+  geom_col(fill = "steelblue") + # need to have a colour or nothing shows up!
+  labs(x = "Months", y = "Mean litters in 1B") +
+  theme_minimal()
+
+# regular plot - pups per litter per month
+ggplot(litters_by_month_1B, aes(x = month.name, y = mean.pups.per.litter)) + 
+  geom_col(fill = "steelblue") + 
+  labs(x = "Months", y = "Mean pups per litter in 1B") +
+  theme_minimal()
+
+
+# how many years does each pack contribute?
+start.end.born2 %>%
+  group_by(pack) %>%
+  summarise(n_years = n_distinct(year)) %>%
+  arrange(n_years)
+
+```
+
+### Plots: rainfall trendline
+```{r rainfall trend }
+
+par(mfrow = c(2, 2))
+
+# plot LITTERS with rainfall trendline
+# ALL EXCEPT 1B 
+# first need to scale rainfall to the litter scale
+# calculate scaling factor to map rainfall onto litter axis
+scale_factor <- max(litters_by_month$mean.litters) / max(litters_by_month$mean.rainfall)
+
+plot1 <- ggplot(litters_by_month, aes(x = month.name)) +
+  geom_col(aes(y = mean.litters), fill = "#4A8FB8", alpha = 0.7) +
+  geom_line(aes(y = mean.rainfall * scale_factor),   # use scale_factor to scale rainfall to litter axis
+            colour = "steelblue", linewidth = 1, group = 1) +
+  geom_point(aes(y = mean.rainfall * scale_factor), # ditto
+             colour = "steelblue", size = 2) +
+  scale_y_continuous(
+    name = "Mean litters born",
+    sec.axis = sec_axis(~ . / scale_factor,           # inverse transformation for labels
+                        name = "Mean monthly rainfall (mm)")
+  ) +
+  labs(x = "Month") +
+  theme_minimal() +
+  theme(axis.title.y.right = element_text(colour = "steelblue"),
+        axis.text.y.right  = element_text(colour = "steelblue"))
+
+plot1
+
+# save the file
+png("All packs - mean litters born", width = 1500, height = 800, res = 150)
+print(plot1)  # print the plot
+# close the Graphics Device
+dev.off()
+
+# ---------------------------------------------------------------#
+# litters
+# just 1B
+scale_factor <- max(litters_by_month_1B$mean.litters) / max(litters_by_month_1B$mean.rainfall)
+
+plot2 <- ggplot(litters_by_month_1B, aes(x = month.name)) +
+  geom_col(aes(y = mean.litters), fill = "#4A8FB8", alpha = 0.7) +
+  geom_line(aes(y = mean.rainfall * scale_factor),   # use scale_factor to scale rainfall to litter axis
+            colour = "steelblue", linewidth = 1, group = 1) +
+  geom_point(aes(y = mean.rainfall * scale_factor), # ditto
+             colour = "steelblue", size = 2) +
+  scale_y_continuous(
+    name = "Mean litters born in 1B",
+    sec.axis = sec_axis(~ . / scale_factor,           # inverse transformation for labels
+                        name = "Mean monthly rainfall (mm)")
+  ) +
+  labs(x = "Month") +
+  theme_minimal() +
+  theme(axis.title.y.right = element_text(colour = "steelblue"),
+        axis.text.y.right  = element_text(colour = "steelblue"),
+                 plot.caption = element_text(hjust = 0.5, vjust = 2))
+
+plot2
+
+# save the file
+png("1B - mean litters born", width = 1500, height = 800, res = 150)
+print(plot2)  # print the plot
+# close the Graphics Device
+dev.off()
+
+# ---------------------------------------------------------------#
+# PLOT PUPS AS ABOVE
+# ALL EXCEPT 1B 
+scale_factor <- max(litters_by_month$mean.pups) / max(litters_by_month$mean.rainfall)
+
+plot3 <- ggplot(litters_by_month, aes(x = month.name)) +
+  geom_col(aes(y = mean.pups), fill = "#4A8FB8", alpha = 0.7) +
+  geom_line(aes(y = mean.rainfall * scale_factor),   # use scale_factor to scale rainfall to litter axis
+            colour = "steelblue", linewidth = 1, group = 1) +
+  geom_point(aes(y = mean.rainfall * scale_factor), # ditto
+             colour = "steelblue", size = 2) +
+  scale_y_continuous(
+    name = "Mean pups per litter",
+    sec.axis = sec_axis(~ . / scale_factor,           # inverse transformation for labels
+                        name = "Mean monthly rainfall (mm)")
+  ) +
+  labs(x = "Month") +
+  theme_minimal() +
+  theme(axis.title.y.right = element_text(colour = "steelblue"),
+        axis.text.y.right  = element_text(colour = "steelblue"))
+
+plot3 
+
+# save the file
+png("All packs - mean pups per litter", width = 1500, height = 800, res = 150)
+print(plot3)  # print the plot
+# close the Graphics Device
+dev.off()
+
+# ---------------------------------------------------------------#
+# PUPS JUST 1B 
+scale_factor <- max(litters_by_month_1B$mean.pups) / max(litters_by_month_1B$mean.rainfall)
+
+plot4 <- ggplot(litters_by_month_1B, aes(x = month.name)) +
+  geom_col(aes(y = mean.pups), fill = "#4A8FB8", alpha = 0.7) +
+  geom_line(aes(y = mean.rainfall * scale_factor),   # use scale_factor to scale rainfall to litter axis
+            colour = "steelblue", linewidth = 1, group = 1) +
+  geom_point(aes(y = mean.rainfall * scale_factor), # ditto
+             colour = "steelblue", size = 2) +
+  scale_y_continuous(
+    name = "Mean pups per litter in 1B",
+    sec.axis = sec_axis(~ . / scale_factor,           # inverse transformation for labels
+                        name = "Mean monthly rainfall (mm)")
+  ) +
+  labs(x = "Month",
+         caption = "1B: mean pups per litter") +
+  theme_minimal() +
+  theme(axis.title.y.right = element_text(colour = "steelblue"),
+        axis.text.y.right  = element_text(colour = "steelblue"),
+         plot.caption = element_text(hjust = 0.5, vjust = -1, size = 10))
+
+plot4
+
+# save the file
+png("1B - mean pups per litter2", width = 1500, height = 800, res = 150)
+print(plot4)  # print the plot
+# close the Graphics Device
+dev.off()
+
+
+
+```
 
 # Get mean weight for last 30 days
-
 *note: there are some erroneous weight measurements, e.g. extra 0s...*
 *note that the weights do not always change - sometimes because there's
 only one weight in the last 30 days, and NaNs if no weight recorded*
@@ -748,3 +1308,5 @@ group.comp$total.grooming.events <- groom.events$total.grooming.events[match(gro
 group.comp$total.groom.opps <- groom.events$total.opportunities[match(group.comp$indiv, groom.events$indiv)]
 
 ```
+
+

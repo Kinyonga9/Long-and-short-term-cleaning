@@ -72,46 +72,70 @@ longterm_data$indiv[longterm_data$indiv == "BM118"] <- "BM1118"
 
 ```
 
-# Obtaining on-off durations for each individual
+# ON-OFF durations for each individual
 
 ```{r on-off durations}
 
-longterm_boris_onoff <- longterm_data[longterm_data$behaviour == "On/Off", ] # filter just the On/Off behaviour
-indivs <- unique(longterm_boris_onoff$indiv) # get a list of unique indivs
+# filter just the On/Off behaviour
+longterm_boris_onoff <- longterm_data[longterm_data$behaviour == "On/Off", ] 
+
+# get a list of unique indivs
+indivs <- unique(longterm_boris_onoff$indiv) 
 
 # make as numeric
 longterm_boris_onoff$observation.duration <- as.numeric(longterm_boris_onoff$observation.duration)
+
 longterm_boris_onoff$media.duration <- as.numeric(longterm_boris_onoff$media.duration)
+
 longterm_boris_onoff$time <- as.numeric(longterm_boris_onoff$time)
 
-# create an empty data frame called results_longterm
+# create an empty data frame with cols for indiv, obs.id, total.dur
 results_longterm <- data.frame(indiv = character(),
                       observation.id = character(),
-                      total.duration = numeric(),
+                      bout.number    = numeric(),
+                      bout.duration  = numeric(),
+                      indiv.dur.per.session = numeric(),
+                      on.timecode    = numeric(),
+                      off.timecode   = numeric(),
                       stringsAsFactors = FALSE)
 
-for (s in indivs) { # loop over indivs
-  sub_s <- longterm_boris_onoff[longterm_boris_onoff$indiv == s, ]   # Subset for a given indiv
-  obs_ids <- unique(sub_s$observation.id) # Get all observations for a given indiv
-  
-  for (o in obs_ids) {   # loop over each observation
-    sub_obs <- sub_s[sub_s$observation.id == o, ] # subset for this observation
-    sub_obs <- sub_obs[order(sub_obs$time), ]   # sort by time (in seconds)
+# loop over indivs
+for (s in indivs) { 
+  # Subset for a given indiv
+  sub_s <- longterm_boris_onoff[longterm_boris_onoff$indiv == s, ] 
+  # Get all observations for a given indiv
+  obs_ids <- unique(sub_s$observation.id) 
+
+  # loop over each observation
+  for (o in obs_ids) {   
+    # subset for this observation
+    sub_obs <- sub_s[sub_s$observation.id == o, ]
+    # sort by time (in seconds)
+    sub_obs <- sub_obs[order(sub_obs$time), ]   
     
-    on_times  <- sub_obs$time[seq(1, nrow(sub_obs), by = 2)]     # pair alternating On–Off lines
+    # pair alternating On–Off lines
+    on_times  <- sub_obs$time[seq(1, nrow(sub_obs), by = 2)]     
     off_times <- sub_obs$time[seq(2, nrow(sub_obs), by = 2)]
     
+    # calculate duration PER OBSERVATION
     n <- min(length(on_times), length(off_times))
-    duration <- sum(off_times[1:n] - on_times[1:n])     # calculate duration PER OBSERVATION
+    duration <- sum(off_times[1:n] - on_times[1:n])
     
-    # add to to the results_longterm dataframe
+    # per cleaning bout
+    bout.durations <- off_times[1:n] - on_times[1:n]
+    
+    # add to results_longterm dataframe
     results_longterm <- rbind(results_longterm,
                      data.frame(indiv = s,
                                 observation.id = o,
-                                total.duration = duration,
+                                indiv.dur.per.session = duration,
+                                bout.number    = seq(1, n),     # ID for each bout within session
+                                bout.duration  = bout.durations,
+                                on.timecode    = on_times, # start timecode
+                                off.timecode   = off_times, # end timecode 
                                 stringsAsFactors = FALSE))
-  }
-  }
+  }}
+  
 
 # include daten in the results from the longterm_data boris file
 # otherwise R doesn't know what to match up and creates totals per indiv rather than observation
@@ -120,8 +144,10 @@ results_longterm <- merge(results_longterm,
                  by = c("indiv", "observation.id"),
                  all.x = TRUE)
 
-```
 
+
+
+```
 
 # Bringing in life history data and merging
 
@@ -138,7 +164,9 @@ head(results_longterm$daten)
 
 # merge group.comp and results_longterm (ie BORIS export data)
 # put group.comp on the left so it left joins it, ie keeping all group.comp columns
-longterm_merge <- merge(x = group.comp[ ,c("indiv", "age", "sex", "daten")],
+longterm_merge <- merge(x = group.comp[ ,c("indiv", "age", "sex", "daten", "pups.present",
+                                           "dob", "em.or.death", 
+                                           "pup.3weeks.present", "age_category")],
                  y = results_longterm,
                  by = c("indiv", "daten"), all.x=TRUE) # merge on both indiv and daten otherwise causes chaos
 
@@ -149,8 +177,6 @@ longterm_merge <- merge(x = group.comp[ ,c("indiv", "age", "sex", "daten")],
 # but we want all.x=TRUE, to keep individuals who didn't engage in cleaning, so they can be given zero
 # all.y=TRUE isn't necessary as it's the same dates in both files regardless 
 
-# rename columns
-names(longterm_merge)[names(longterm_merge) == "total.duration"] <- "indiv.dur.per.session"
 
 ```
 
@@ -182,7 +208,7 @@ sum(duplicated(sample.dates$daten))
 
 ```
 
-## Sort out sessions and empty dates
+## Presence and empty dates
 *This is to obtain individuals present for each opportunity and to make sure there are no empty or duplicate cells.*
 
 ```{r sessions and dates}
@@ -195,7 +221,7 @@ longterm_unique_sessions <- unique(longterm_merge[!is.na(longterm_merge$observat
                                   c("daten", "observation.id", "observation.duration")])
 
 # keep only sessions with duration 0 or more
-# this removes any export mistakes (cleaning < 0 is not cleaning)
+# this removes any export errors (cleaning < 0 is not cleaning)
 longterm_unique_sessions <- longterm_unique_sessions[longterm_unique_sessions$observation.duration > 0, ]
 
 # get a list of all individuals present on each date
@@ -211,7 +237,12 @@ all_combinations  <- merge(individuals_per_date,
 
 # bring in cleaning durations from longterm_merge
 cleaning_longterm <- merge(all_combinations,
-                           longterm_merge[, c("indiv", "daten", "observation.id", "indiv.dur.per.session")],
+                           longterm_merge[, c("indiv", "daten", "observation.id", 
+                                              "dob", "em.or.death",
+                                              "bout.number", "bout.duration",
+                                              "indiv.dur.per.session", "pups.present",
+                                              "pup.3weeks.present", "age_category", 
+                                              "on.timecode", "off.timecode")],
                            by = c("indiv", "daten", "observation.id"),
                            all.x = TRUE)  
 # all.x=TRUE keeps all combinations, fills non-cleaners with NA
@@ -296,13 +327,11 @@ cleaning_longterm <- cleaning_longterm %>%
   left_join(total.cleaners, by = c("daten", "observation.id"))
 
 ## adding in em.or.death, dob, weight
-# get one row per indiv/daten with the columns you want
-additional_info <- group.comp %>% 
-  distinct(indiv, daten, mean.weight, dob, em.or.death, pack.size)
-
-# left join
+# get one row per indiv/daten with the columns needed
 cleaning_longterm <- cleaning_longterm %>%
-  left_join(additional_info, by = c("indiv", "daten"))
+  left_join(group.comp %>% 
+              distinct(indiv, daten, sex, age, dob, em.or.death), # mean.weight
+                        by = c("indiv", "daten"))
 
 # replace  NAs with 0
 cleaning_longterm$indiv.prop.dur.session[is.na(cleaning_longterm$indiv.prop.dur.session)] <- 0
@@ -393,8 +422,8 @@ cleaning_longterm <- cleaning_longterm %>%
 # remove individuals below 6 months of age
 # otherwise seeing extraneous pups
 
-cleaning_longterm <- cleaning_longterm %>%
-  filter(age >= 182.5)
+# cleaning_longterm <- cleaning_longterm %>%
+#  filter(age >= 182.5)
 
 ```
 
@@ -405,7 +434,7 @@ cleaning_longterm <- cleaning_longterm %>%
 
 # Mweya coordinates
 lonlat <- c(29.8917, -0.1940)
-date_range <- c("2015-01-01", "2026-05-01")
+date_range <- c("2005-01-01", "2026-05-01")
 
 ```
 
@@ -499,8 +528,8 @@ names(wind_data_2m)[7] <- "DATE"
 
 ```{r subsetting the dates}
 
-# obtain date range - 10 years
-start_date <- as.Date("2016-05-01")
+# obtain date range
+start_date <- as.Date("2005-01-01")
 end_date   <- as.Date("2026-05-01")
 
 ```
@@ -718,10 +747,12 @@ names(weather_daily)[6] <- "wind"
 pull_weather <- function(target_date) {
   day_of      <- weather_daily %>% filter(daten == target_date) # from weather_daily, filter dates based off date of interest and -1, -30, etc
   day_before  <- weather_daily %>% filter(daten == target_date - 1)
+  last_week   <- weather_daily %>% filter(daten == target_date - 7, daten <= target_date -1)
+  last_2weeks   <- weather_daily %>% filter(daten == target_date - 14, daten <= target_date -1)
   last_30     <- weather_daily %>% filter(daten >= target_date - 30, daten <= target_date - 1)
   last_60     <- weather_daily %>% filter(daten >= target_date - 60, daten <= target_date - 1)
   last_90     <- weather_daily %>% filter(daten >= target_date - 90, daten <= target_date - 1)
-  last_6mnth <- weather_daily %>% filter(daten >= target_date - 182.5, daten <= target_date - 1)
+  last_6mnth <- weather_daily %>% filter(daten >= target_date - 182.5, daten <= target_date - 15)
   last_12mnth <- weather_daily %>% filter(daten >= target_date - 365, daten <= target_date - 1)
   
   tibble( # for the target date, create a table (tibble) of the below data
@@ -737,6 +768,12 @@ pull_weather <- function(target_date) {
     temp_min_yesterday    = day_before$temp_min[1],
     precip_yesterday     = day_before$precip[1],
     wind2m_yesterday     = day_before$wind[1],
+  
+    temp_mean_week      = mean(last_week$temp_mean, na.rm = TRUE),
+    precip_sum_week    = sum(last_week$precip, na.rm = TRUE),
+    
+    temp_mean_2weeks      = mean(last_2weeks$temp_mean, na.rm = TRUE),
+    precip_sum_2weeks    = sum(last_2weeks$precip, na.rm = TRUE),
 
     temp_mean_30d      = mean(last_30$temp_mean, na.rm = TRUE),
     temp_max_mean_30d  = mean(last_30$temp_max, na.rm = TRUE),
@@ -787,6 +824,12 @@ cleaning_longterm$temp_mean_today_scale <- scale(cleaning_longterm$temp_mean_tod
 
 cleaning_longterm$precip_yesterday_scale <- scale(cleaning_longterm$precip_yesterday)
 cleaning_longterm$temp_mean_yesterday_scale <- scale(cleaning_longterm$temp_mean_yesterday)
+
+cleaning_longterm$precip_sum_week_scale <- scale(cleaning_longterm$precip_sum_week)
+cleaning_longterm$temp_mean_week_scale <- scale(cleaning_longterm$temp_mean_week)
+
+cleaning_longterm$precip_sum_2week_scale <- scale(cleaning_longterm$precip_sum_2weeks)
+cleaning_longterm$temp_mean_2week_scale <- scale(cleaning_longterm$temp_mean_2weeks)
 
 cleaning_longterm$precip_sum_30d_scale <- scale(cleaning_longterm$precip_sum_30d)
 cleaning_longterm$temp_mean_30d_scale <- scale(cleaning_longterm$temp_mean_30d)
@@ -843,6 +886,9 @@ cleaning_longterm_dur <- cleaning_longterm[cleaning_longterm$indiv.dur.per.sessi
 
 # was getting warnings so scaling the continuous variables
 cleaning_longterm_dur$age_scale <- scale(cleaning_longterm_dur$age)
+
+cleaning_longterm$age_scale <- scale(cleaning_longterm$age)
+
 
 ```
 
@@ -919,17 +965,29 @@ availability <- cleaning_longterm %>%
 
 ```{r numbers}
 
+# to view specific columns (which can also be used to select specific ones and create a new df)
+cleaning_longterm %>%
+select(prop.mongooses.engage, total.cleaners, total.sessions) %>% View()
+
+summary(cleaning_longterm)
+
 # ------------------------------------------------------------ 
 # n indivs = 103
 length(unique(cleaning_longterm$indiv))
 
 # ------------------------------------------------------------ 
-# total indivs engaging = 73
+# n total indivs engaging = 73
 indivs_engaging <- cleaning_longterm %>%
   filter(engagement == 1) %>%
   summarise(
     total.engagers = n_distinct(indiv))
-  
+
+# ------------------------------------------------------------ 
+# proportion of pack to engage on a given date
+mean(cleaning_longterm$prop.mongooses.engage.date)
+mean(cleaning_longterm$prop.mongooses.engage.date[cleaning_longterm$season=="dry"], )
+mean(cleaning_longterm$prop.mongooses.engage.date[cleaning_longterm$season=="wet"], )
+
 # ------------------------------------------------------------ 
 # range indivs present per session = 37-53
 sessions_per_indiv <- cleaning_longterm %>%
@@ -976,6 +1034,28 @@ season_dates <- cleaning_longterm %>%
   group_by(season) %>%
   summarise(
     dates.per.season = n_distinct(daten))
+
+# ------------------------------------------------------------ 
+# mean length cleaning session total and per indiv
+mean(cleaning_longterm$observation.duration)
+mean(cleaning_longterm$observation.duration[cleaning_longterm$season=="dry"], ) # 156
+mean(cleaning_longterm$observation.duration[cleaning_longterm$season=="wet"], ) # 104
+
+mean(cleaning_longterm_dur$indiv.dur.per.session)
+
+# ------------------------------------------------------------ 
+# prop group engagement in dry vs wet
+mean(cleaning_longterm$engagement[cleaning_longterm$season=="wet"], )
+
+# ------------------------------------------------------------ 
+# engagement per season 
+mean(cleaning_longterm$total.cleaners[cleaning_longterm$season=="dry"], )
+mean(cleaning_longterm$total.cleaners[cleaning_longterm$season=="wet"], )
+
+# ------------------------------------------------------------ 
+nh_stats_fromlongterm <- cleaning_longterm %>%
+  filter(age <= 56)
+
 
 
 ```
@@ -1032,34 +1112,32 @@ summary(longterm_engagement_30)
 # but then issues around start of a new season?
 # check insect lifespan and development
 
-longterm_engagement_60 <- glmmTMB(engagement ~ precip_sum_60d_scale +
+longterm_engagement_week <- glmmTMB(engagement ~ precip_sum_2week_scale +
                                sex + age + (1 | indiv), 
                                family = binomial,
                                data = cleaning_longterm)
-summary(longterm_engagement_60)
+summary(longterm_engagement_week)
 
 
-longterm_engagement_6mnth <- glmmTMB(engagement ~ precip_sum_6mnth_scale +
+longterm_engagement_30 <- glmmTMB(engagement ~ precip_sum_30d_scale +
+                               sex + age + (1 | indiv), 
+                               family = binomial,
+                               data = cleaning_longterm)
+summary(longterm_engagement_30)
+
+
+longterm_engagement_6mnth <- glmmTMB(engagement ~ precip_sum_6mnth_scale + precip_sum_2week_scale +
                                sex + age + (1 | indiv), 
                                family = binomial,
                                data = cleaning_longterm)
 summary(longterm_engagement_6mnth)
 
-# want to avoid overlap with previous period of data collection for cleaning?
+# want to avoid overlap with previous period of data collection for cleaning
 
-```
-
-
-### Weather slopes
-```{r random slopes like eggs}
-# with random slopes for weather - need more data before can do this
-longterm_engagement_slopes <- glmmTMB(cbind(successes, fails) ~ precip_sum_6mnth_scale + sex + age + 
-                               (1 + precip_sum_6mnth_scale | indiv), 
-                               family = binomial,
-                               data = cleaning_longterm)
-summary(longterm_engagement_slopes)
-
-plot(ggpredict(longterm_engagement, terms = c("precip_sum_6mnth_scale", "temp_mean_30d_scale")))
+# overdispersion, zero inflation, etc
+library(DHARMa)
+diagnose_longterm <- simulateResiduals(longterm_engagement_6mnth)
+plot(diagnose_longterm) # no sig issues
 
 ```
 
@@ -1069,12 +1147,23 @@ plot(ggpredict(longterm_engagement, terms = c("precip_sum_6mnth_scale", "temp_me
 
 # glmm for duration
 # offset by length of session
-longterm_duration <- glmmTMB(indiv.dur.per.session ~ precip_sum_6mnth_scale + age_scale + sex 
+longterm_duration <- glmmTMB(indiv.dur.per.session ~ precip_sum_6mnth_scale + precip_sum_2week_scale + age_scale + sex 
                              + offset(log(observation.duration)) + (1 | indiv),
                                     family = Gamma(link = "log"), 
                                     data = cleaning_longterm_dur)
 summary(longterm_duration)
 # no effect of anything on cleaning duration
+
+```
+
+### ranef
+
+```{r random effects}
+
+library(lattice) 
+ranef(longterm_engagement_6mnth)
+
+ranef(longterm_duration)
 
 ```
 
@@ -1136,7 +1225,39 @@ ggplot(daily_longterm, aes(x = precip_sum_6mnth_scale, y = mean.cleaning.dur)) +
 ```
 
 
-# Sessions per season
+
+## Weather slopes
+```{r random slopes like eggs}
+# with random slopes for weather - need more data before can do this
+longterm_engagement_slopes <- glmmTMB(cbind(successes, fails) ~ precip_sum_6mnth_scale + sex + age + 
+                               (1 + precip_sum_6mnth_scale | indiv), 
+                               family = binomial,
+                               data = cleaning_longterm)
+summary(longterm_engagement_slopes)
+
+plot(ggpredict(longterm_engagement, terms = c("precip_sum_6mnth_scale", "temp_mean_30d_scale")))
+
+```
+
+
+# Session length season
+```{r session length}
+
+session_length_season <- glmmTMB(observation.duration ~ precip_sum_6mnth_scale + precip_sum_2week_scale,
+                           family = gaussian,
+                           data = cleaning_longterm)
+summary(session_length_season)
+# cleaning longer in the dry season but following periods of heavier rainfall
+
+
+plot(cleaning_longterm$observation.duration ~ cleaning_longterm$precip_sum_6mnth_scale)
+boxplot(cleaning_longterm$observation.duration ~ cleaning_longterm$season)
+
+
+```
+
+
+# # Sessions per season
 *Can only do once have looked at all sessions in a time period. This subset does not show all data.*
 
 ```{r number of sessions}
@@ -1204,6 +1325,7 @@ plot(cleaning_longterm$indiv.dur.per.session ~ cleaning_longterm$precip_sum_60d,
 # engagement and duration ~ season
 boxplot(cleaning_longterm$engagement ~ cleaning_longterm$season,
         xlab = "Season", ylab = "Cleaning engagement")
+
 boxplot(cleaning_longterm$indiv.dur.per.session ~ cleaning_longterm$season,
         xlab = "Season", ylab = "Cleaning duration")
 
@@ -1212,53 +1334,88 @@ boxplot(cleaning_longterm$indiv.dur.per.session ~ cleaning_longterm$season,
 # ggplots
 
 ```{r ggplots}
+# demo("colors")
 
-# model-based predicted probability curve, using GLMM
-pred_engagement <- ggpredict(longterm_engagement_6mnth, terms = "precip_sum_6mnth_scale [all]")
+# DURATION
+# using the original glmm
+pred_dur_6_mnth <- ggpredict(longterm_duration, terms = "precip_sum_6mnth_scale",
+  condition = c(observation.duration = 1)) # for the offset to be fixed
 
-ggplot(pred_engagement, aes(x = x, y = predicted)) +
-  geom_ribbon(aes(ymin = conf.low, ymax = conf.high), alpha = 0.15, fill = "steelblue") +
-  geom_line(colour = "steelblue", linewidth = 1) +
-  geom_jitter(data = cleaning_longterm, aes(x = precip_sum_6mnth_scale, y = engagement),
-              height = 0.03, alpha = 0.1, inherit.aes = FALSE) +
-  labs(x = "6 month rainfall (scaled)", y = "Predicted probability of engagement") +
-  theme_minimal()
+plot(pred_dur_6_mnth, colors = "cornflowerblue") +
+  labs(x = "Rainfall in the past 6 months (mm)", y = "Individual duration", 
+       title = NULL) +
+  scale_x_continuous(
+    breaks = seq(-2, 1.5, by = 0.8),  
+    labels = function(z) round(z * precip_sd + precip_centre, 0)) +
+  theme(
+      panel.background = element_rect(fill = "white", colour = NA),
+      plot.background  = element_rect(fill = "white", colour = NA),
+      panel.grid.major = element_line(colour = "grey90"),
+      panel.grid.minor = element_blank(),
+      axis.title = element_text(size = 14), 
+      axis.text.x = element_text(size = 12),   # the rainfall numbers on the x-axis
+      axis.text.y = element_text(size = 12))   # the engagement/duration numbers on the y-axes
+
+# ENGAGEMENT
+# to plot without the scale effect WHILE keeping scale in the information:
+
+# FOR 6 MONTHS PRIOR
+pred_6_mnth <- ggpredict(longterm_engagement_6mnth, terms = "precip_sum_6mnth_scale")
+
+precip_centre <- mean(cleaning_longterm$precip_sum_6mnth, na.rm = TRUE)
+precip_sd     <- sd(cleaning_longterm$precip_sum_6mnth, na.rm = TRUE)
+
+plot(pred_6_mnth, colors = "cornflowerblue") +
+  labs(x = "Cumulative rainfall in the past 6 months (mm)", y = "Individual engagement", 
+       title = NULL) +
+  scale_x_continuous(
+    breaks = seq(-2, 1.8, by = 0.8),  
+    labels = function(z) round(z * precip_sd + precip_centre, 0),
+    expand = c(0, 0)) +
+    theme(
+      panel.background = element_rect(fill = "white", colour = NA),
+      plot.background  = element_rect(fill = "white", colour = NA),
+      panel.grid.major = element_line(colour = "grey95"),
+      panel.grid.minor = element_blank(),
+      axis.title = element_text(size = 16), 
+      axis.text.x = element_text(size = 14),   # the rainfall numbers on the x-axis
+      axis.text.y = element_text(size = 14))   # the engagement/duration numbers on the y-axes
+
+range(pred_6_mnth$x)  # check the scaled min/max being plotted
+
+# FOR 2 WEEKS PRIOR
+
+pred_2_weeks <- ggpredict(longterm_engagement_6mnth, terms = "precip_sum_2week_scale")
+
+precip_centre <- mean(cleaning_longterm$precip_sum_2weeks, na.rm = TRUE)
+precip_sd     <- sd(cleaning_longterm$precip_sum_2weeks, na.rm = TRUE)
+
+plot(pred_2_weeks, colors = "cornflowerblue") +
+  labs(x = "Cumulative rainfall in the past 2 weeks (mm)", y = "Individual engagement", 
+       title = NULL) +
+  scale_x_continuous(
+    breaks = seq(0, 5, by = 0.8),  
+    labels = function(z) round(z * precip_sd + precip_centre, 0),
+      expand = c(-1, 0.1)) +
+    theme(
+      text = element_text(colour = "black"),
+      panel.background = element_rect(fill = "white", colour = NA),
+      plot.background  = element_rect(fill = "white", colour = NA),
+      panel.grid.major = element_line(colour = "grey95"),
+      panel.grid.minor = element_blank(),
+      axis.title = element_text(size = 16), 
+      axis.text.x = element_text(size = 14),   # the rainfall numbers on the x-axis
+      axis.text.y = element_text(size = 14))   # the engagement/duration numbers on the y-axes
+
+range(pred_2_weeks_df$x)  # check the actual scaled min/max being plotted
 
 
-ggplot(cleaning_longterm, aes(x = precip_sum_30d, y = engagement, colour = season)) +
-  geom_jitter(height = 0.05, alpha = 0.15) +
-  geom_smooth(method = "glm", method.args = list(family = "binomial")) +
-    labs(x = "30-day rainfall", y = "Individual engagement") +
-  theme_minimal()
+```
 
 
-ggplot(cleaning_longterm_dur, aes(x = precip_sum_30d, y = indiv.dur.per.session, colour = season)) +
-  geom_jitter(height = 0.05, alpha = 0.15) +
-  geom_smooth(method = "glm", method.args = list(family = "Gamma")) +
-    labs(x = "30-day total rainfall", y = "Individual duration") +
-  theme_minimal()
+```{r}
 
 
-# ------------------------------------------------------------
-# proportion of the group who engaged in each season
-daily_longterm %>%
-  group_by(season) %>%
-  summarise(
-    mean_prop_engaged = mean(prop.mongooses.engage.date, na.rm = TRUE), # gets mean of mean prop engagement per season
-    n = n(),     # number of dates
-    se = sd(prop.mongooses.engage.date, na.rm = TRUE) / sqrt(n), # standard error of engagement across dates to give error bars 
-    .groups = "drop"
-  ) %>%
-  ggplot(aes(x = season, y = mean_prop_engaged, fill = season)) + # fill needs to go here inside aesthetic to match to season
-  geom_col(width = 0.5) + # previously fill was here - fill = "steelblue", 
-  geom_errorbar(aes(ymin = mean_prop_engaged - se, ymax = mean_prop_engaged + se), width = 0.15) +
-    scale_fill_manual(values = c("dry" = "#D9A441", "wet" = "#4A8FB8")) + 
-  labs(x = "Season", y = "Mean proportion of group engaging per session") +
-  theme_minimal()
-
-
-# ------------------------------------------------------------
-# mean duration per session per season
 
 
 ```
@@ -1275,11 +1432,11 @@ daily_longterm %>%
 ranef_climate <- ranef(longterm_engagement_slopes)$cond$indiv %>%
   rownames_to_column("indiv") %>%
   rename(baseline_deviation = `(Intercept)`,
-         precip_slope_deviation = precip_sum_60d_scale)  
+         precip_slope_deviation = precip_sum_6mnth_scale)  
 
 # population-level intercept and slope
 pop_intercept    <- fixef(longterm_engagement_slopes)$cond["(Intercept)"]
-pop_precip_slope <- fixef(longterm_engagement_slopes)$cond["precip_sum_60d_scale"]
+pop_precip_slope <- fixef(longterm_engagement_slopes)$cond["precip_sum_6mnth_scale"]
 
 # individual-specific values = population value + individual deviation
 random_effects_climate <- ranef_climate %>%

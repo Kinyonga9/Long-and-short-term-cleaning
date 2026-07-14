@@ -1,0 +1,244 @@
+---
+title: "All cleaning with timecodes"
+output: html_notebook
+author: Leela Channer
+date: 14/07/2026
+---
+
+*For now this is EXCLUDING EGG DAYS.*
+
+# Importing and merging the BORIS CSV files
+```{r importing and merging boris}
+
+# get list of TSV files
+file_list <- list.files(path = "C:/Users/kinyonga/Desktop/BORIS exports/all_boris_files", pattern = "*.tsv", 
+                        full.names = TRUE)
+
+boris_all_cleaning <- file_list %>%
+  lapply(function(file) {
+    read_tsv(file, col_types = cols(.default = "c")) %>%
+    mutate(filename = basename(file))   # add file name, "basename" removes the whole folder path
+  }) %>%
+  bind_rows() %>%
+  mutate(`Media duration (s)` = suppressWarnings(as.numeric(`Media duration (s)`)),
+    FPS = suppressWarnings(as.numeric(FPS)))
+
+# saves the dataset to R (to the working directory as path not specified) - then can download to laptop
+# write.csv(boris_all_cleaning, "boris_all_cleaning.csv", row.names = FALSE)
+
+```
+
+## Exclude EGG dates
+```{r}
+
+# GET LIST OF EGG DATES
+# EXCLUDE ONES WHICH MATCH
+
+
+```
+
+# Troubleshooting
+```{r diagnosing}
+
+# find rows which are not matching up start-stops
+all_cleaning_onoff %>%
+  group_by(indiv, observation.id) %>%
+  summarise(
+    n.rows    = n(),
+    n.starts  = sum(behaviour.type == "START"),
+    n.stops   = sum(behaviour.type == "STOP"),
+    n.other   = sum(!behaviour.type %in% c("START", "STOP")),  # anything unexpected
+    .groups   = "drop"
+  ) %>%
+  filter(n.starts != n.stops | n.other > 0) %>%
+  arrange(desc(n.other))
+
+# that returned a row with NA obs or ID
+# so keep only rows which show both an indiv and an obs id next to a start/stop
+all_cleaning_onoff <- all_cleaning_onoff %>%
+  filter(!is.na(indiv), 
+         !is.na(observation.id),
+         behaviour.type %in% c("START", "STOP"))  
+
+```
+
+## Exclude MERGED videos
+*This is for videos which were joined together. Need to sort out properly but excluding for now.*
+
+```{r}
+
+# merged video files show new timecodes for the second video 
+# this leads to indivs without the correct on-off pairs
+# check who they are 
+all_cleaning_onoff %>%
+  group_by(indiv, observation.id) %>%
+  summarise(
+    n.starts = sum(behaviour.type == "START"),
+    n.stops  = sum(behaviour.type == "STOP"),
+    .groups  = "drop"
+  ) %>%
+  filter(n.starts != n.stops) %>%
+  arrange(indiv, observation.id)
+
+# remove (FOR NOW) files which are merged
+boris_all_cleaning_excl <- boris_all_cleaning %>%
+  filter(filename != "00036 and 00037 coded.tsv" & 
+         filename != "P5210365 and 00045 coded merged.tsv" & 
+         filename != "P5270370 and P5270371 coded.tsv")
+
+```
+
+
+# Tidying up columns and date formats
+```{r tidying up columns and dates}
+
+# keep specific columns only - same as with the eggs data
+all_cleaning <- boris_all_cleaning_excl %>%
+  dplyr::select("Observation id", "Observation date", "Observation duration", "Media duration (s)", "Subject", "Behavior", "Behavior type", "Time", "Comment", "filename")
+
+# change names of columns
+names(all_cleaning)[c(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)] <- c("observation.id", "daten", "observation.duration", "media.duration", "indiv", "behaviour", "behaviour.type", "time", "comment", "filename")
+
+# data format
+all_cleaning$daten <- as.POSIXct(all_cleaning$daten, format = "%Y-%m-%d %H:%M:%OS") # first to date-time
+all_cleaning$daten <- as.Date(all_cleaning$daten) # then date
+all_cleaning <- all_cleaning %>% # then daten
+  mutate(daten = as.numeric(as.Date(daten)) + 25569)
+
+# rename incorrect individual
+all_cleaning$indiv[all_cleaning$indiv == "BM118"] <- "BM1118"
+
+```
+
+# On-off times for each individual
+```{r on-off durations}
+
+# filter just the On/Off behaviour
+all_cleaning_onoff <- all_cleaning[all_cleaning$behaviour == "On/Off", ] 
+
+# get a list of unique indivs
+indivs <- unique(all_cleaning_onoff$indiv) 
+
+# make as numeric
+all_cleaning$observation.duration <- as.numeric(all_cleaning$observation.duration)
+all_cleaning_onoff$observation.duration <- as.numeric(all_cleaning_onoff$observation.duration)
+all_cleaning_onoff$media.duration <- as.numeric(all_cleaning_onoff$media.duration)
+all_cleaning_onoff$time <- as.numeric(all_cleaning_onoff$time)
+
+# create an empty data frame with cols for indiv, obs.id, total.dur
+results_all_cleaning <- data.frame(indiv = character(),
+                        observation.id = character(),
+                        indiv.session.duration = numeric(),
+                        bout.number    = numeric(),
+                        bout.duration  = numeric(),
+                        on.timecode    = numeric(),
+                        off.timecode   = numeric(),
+                        stringsAsFactors = FALSE)
+
+for (s in indivs) { # loop over each indiv
+  sub_s <- longterm_boris_onoff[longterm_boris_onoff$indiv == s, ] # subset for a given indiv "s"
+  obs_ids <- unique(sub_s$observation.id)                          # get all observations for a given indiv
+
+  for (o in obs_ids) { # loop over each observation
+
+    sub_obs <- sub_s[sub_s$observation.id == o, ] # subset for a given observation "o"
+    sub_obs <- sub_obs[order(sub_obs$time), ]   # order observations by time
+    
+    on_times  <- sub_obs$time[seq(1, nrow(sub_obs), by = 2)] # pair by alternating on-off times     
+    off_times <- sub_obs$time[seq(2, nrow(sub_obs), by = 2)] # since this is ordered by indiv/obs, will always be on-off in a 1-2 sequence
+    
+    n <- min(length(on_times), length(off_times)) # get indiv duration per observation - first count number of on and off timecodes
+    bout.duration <- off_times - on_times         # get total duration per cleaning bout (can be many within a session)
+    indiv.session.duration <- sum(off_times - on_times) # then sum total off times, subtract total on times (ie summing all bouts)
+    
+    results_all_cleaning <- rbind(results_all_cleaning, # add to results_longterm dataframe
+                            data.frame(indiv = s,
+                                observation.id = o,
+                                indiv.session.duration = indiv.session.duration,
+                                bout.number    = seq(1, n),     # ID for each bout within session
+                                bout.duration  = bout.duration,
+                                on.timecode    = on_times, # start timecode
+                                off.timecode   = off_times, # end timecode 
+                                stringsAsFactors = FALSE))
+  }
+  }
+
+# include daten in the results from the all_cleaning boris file
+# otherwise R doesn't know what to match up and creates totals per indiv rather than observation
+results_all_cleaning <- merge(results_all_cleaning,
+                 unique(all_cleaning[, c("indiv", "observation.id", "daten", "observation.duration")]),
+                 by = c("indiv", "observation.id"),
+                 all.x = TRUE)
+
+# add date column and remove NA date
+results_all_cleaning <- results_all_cleaning %>%
+  filter(!is.na(daten)) %>%
+  mutate(date = as.Date(daten, origin = "1899-12-30"))
+
+# now let's double check that there are no bouts longer than indiv duration
+results_all_cleaning %>%
+  group_by(observation.id) %>%
+  filter(bout.duration > indiv.session.duration) %>%
+  ungroup()
+
+# and no indiv duration longer than an obs duration
+results_all_cleaning %>%
+  group_by(observation.id) %>%
+  select(indiv, observation.id, indiv.session.duration, observation.duration) %>%
+  filter(indiv.session.duration > observation.duration) %>%
+  ungroup()
+
+```
+
+# Join group.comp data
+## Get list of dates
+```{r dates}
+# this comes from the Group composition.Rmd
+
+# need to create a list of all indivs for each date, so can do present/absent based on whether alive in group
+# get list of distinct dates where there's an observation.id
+list_all_cleaning_dates <- results_all_cleaning %>%
+  group_by(observation.id) %>%
+  distinct(daten) %>%
+ungroup()
+# check no dates = NA!
+
+# then go back and run Group composition.Rmd for those dates
+```
+
+## Join group comp data
+```{r group comp}
+# bring back in session duration etc information 
+all_cleaning_lh <- group.comp %>%
+  left_join(results_all_cleaning, by = c("indiv", "daten"))
+
+# double check any weird dates - what's in group.comp but not in r.a.c?
+group.comp %>%
+  distinct(daten) %>%
+  anti_join(results_all_cleaning %>% distinct(daten), by = "daten")
+
+
+# next, create a column for field season based on dates of each visit 
+# so can compare across indivs in a close time period
+# e.g. subset to just look at May 2025 to start with
+
+
+```
+
+# Fill blanks with zeros
+```{r zeros}
+
+# if you didn't clean, fill indiv.session.duration and bout.duration with 0
+# leave timecodes with NA
+
+all_cleaning_lh$indiv.session.duration[is.na(all_cleaning_lh$indiv.session.duration)] <- 0
+all_cleaning_lh$bout.duration[is.na(all_cleaning_lh$bout.duration)] <- 0
+
+
+
+```
+
+
+# And then, check 
+
+

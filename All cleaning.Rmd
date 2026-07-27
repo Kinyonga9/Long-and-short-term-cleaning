@@ -5,6 +5,21 @@ author: Leela Channer
 date: 14/07/2026
 ---
 
+# Opening libraries needed
+
+```{r run libraries}
+
+library(knitr)
+library(dplyr)
+library(ggplot2)
+library(tidyverse)
+library(lme4)
+library(nasapower)
+library(glmmTMB)
+library(ggeffects)
+
+```
+
 *For now this is EXCLUDING EGG DAYS.*
 
 # Importing and merging the BORIS CSV files
@@ -28,16 +43,70 @@ boris_all_cleaning <- file_list %>%
 
 ```
 
+# Tidying up columns and date formats
+```{r tidying up columns and dates}
+
+# keep specific columns only - same as with the eggs data
+all_cleaning <- boris_all_cleaning %>%
+  dplyr::select("Observation id", "Observation date", "Observation duration", "Media duration (s)", "Subject", "Behavior", "Behavior type", "Time", "Comment", "filename")
+
+# change names of columns
+names(all_cleaning)[c(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)] <- c("observation.id", "daten", "observation.duration", "media.duration", "indiv", "behaviour", "behaviour.type", "time", "comment", "filename")
+
+# data format
+all_cleaning$daten <- as.POSIXct(all_cleaning$daten, format = "%Y-%m-%d %H:%M:%OS") # first to date-time
+all_cleaning$daten <- as.Date(all_cleaning$daten) # then date
+all_cleaning <- all_cleaning %>% # then daten
+  mutate(daten = as.numeric(as.Date(daten)) + 25569)
+
+# rename incorrect individual
+all_cleaning$indiv[all_cleaning$indiv == "BM118"] <- "BM1118"
+
+all_cleaning$observation.duration <- as.numeric(all_cleaning$observation.duration)
+
+
+```
+
 ## Exclude EGG dates
 ```{r}
 
 # GET LIST OF EGG DATES
 # EXCLUDE ONES WHICH MATCH
 
+# get list of egg dates
+eggs_dates <- read.csv("C:/Users/kinyonga/Desktop/Leela/Long and short-term cleaning/eggsperiment dates.csv", header = T, stringsAsFactors = F)
+# lower case
+names(eggs_dates)<-tolower(names(eggs_dates)) 
+
+# get unique dates where treatment = feed
+eggs_dates_feed <- eggs_dates %>%
+  filter(treatment == "feed") %>%
+  distinct(daten) %>%
+  filter(!is.na(daten))
+
+?anti_join
+
+# anti_join with all_cleaning to remove the dates
+all_cleaning_no_eggs <- all_cleaning %>%
+  anti_join(eggs_dates_feed, by = "daten")
 
 ```
 
-# Troubleshooting
+# On-off times for each individual
+## Filter on-off behaviour
+```{r on-off durations}
+
+# filter just the On/Off behaviour
+# this also then excludes warthogs
+all_cleaning_onoff <- all_cleaning_no_eggs[all_cleaning_no_eggs$behaviour == "On/Off", ] 
+
+# make as numeric
+all_cleaning_onoff$observation.duration <- as.numeric(all_cleaning_onoff$observation.duration)
+all_cleaning_onoff$media.duration <- as.numeric(all_cleaning_onoff$media.duration)
+all_cleaning_onoff$time <- as.numeric(all_cleaning_onoff$time)
+```
+
+## Troubleshoot
 ```{r diagnosing}
 
 # find rows which are not matching up start-stops
@@ -53,78 +122,112 @@ all_cleaning_onoff %>%
   filter(n.starts != n.stops | n.other > 0) %>%
   arrange(desc(n.other))
 
-# that returned a row with NA obs or ID
-# so keep only rows which show both an indiv and an obs id next to a start/stop
+# this shows 1 row with NA obs or ID
+# and indivs with mismatched start-stop numbers within an obs
+```
+
+### Remove NA
+```{r }
+# keep only rows which show both an indiv and an obs id next to a start/stop
 all_cleaning_onoff <- all_cleaning_onoff %>%
   filter(!is.na(indiv), 
          !is.na(observation.id),
          behaviour.type %in% c("START", "STOP"))  
 
+# rerun the first section to check the NA has gone
+
 ```
 
-## Exclude MERGED videos
+### Exclude MERGED videos
 *This is for videos which were joined together. Need to sort out properly but excluding for now.*
 
-```{r}
-
-# merged video files show new timecodes for the second video 
+```{r }
+# merged video files (x AND y.tsv) show new timecodes for the second video 
 # this leads to indivs without the correct on-off pairs
-# check who they are 
-all_cleaning_onoff %>%
-  group_by(indiv, observation.id) %>%
-  summarise(
-    n.starts = sum(behaviour.type == "START"),
-    n.stops  = sum(behaviour.type == "STOP"),
-    .groups  = "drop"
-  ) %>%
-  filter(n.starts != n.stops) %>%
-  arrange(indiv, observation.id)
 
 # remove (FOR NOW) files which are merged
-boris_all_cleaning_excl <- boris_all_cleaning %>%
-  filter(filename != "00036 and 00037 coded.tsv" & 
-         filename != "P5210365 and 00045 coded merged.tsv" & 
-         filename != "P5270370 and P5270371 coded.tsv")
+all_cleaning_onoff_excl <- all_cleaning_onoff %>%
+  filter(filename != "00036 and 00037 coded.tsv")
+
+# rerun the check to make sure they have gone
+all_cleaning_onoff_excl %>%
+  group_by(indiv, observation.id) %>%
+  summarise(
+    n.rows    = n(),
+    n.starts  = sum(behaviour.type == "START"),
+    n.stops   = sum(behaviour.type == "STOP"),
+    n.other   = sum(!behaviour.type %in% c("START", "STOP")),  # anything unexpected
+    .groups   = "drop"
+  ) %>%
+  filter(n.starts != n.stops | n.other > 0) %>%
+  arrange(desc(n.other))
 
 ```
 
+### Fixed MERGED videos
+#### First one
+```{r}
+# thanks Anthropic...
 
-# Tidying up columns and date formats
-```{r tidying up columns and dates}
+raw <- read_tsv("C:/Users/kinyonga/Desktop/BORIS exports/all_boris_files/00036 and 00037 coded.tsv", col_types = cols(.default = "c")) %>%
+  mutate(Time = as.numeric(Time))
 
-# keep specific columns only - same as with the eggs data
-all_cleaning <- boris_all_cleaning_excl %>%
-  dplyr::select("Observation id", "Observation date", "Observation duration", "Media duration (s)", "Subject", "Behavior", "Behavior type", "Time", "Comment", "filename")
+raw_fixed <- raw %>%
+  mutate(row_order = row_number()) %>%
+  arrange(row_order) %>%
+  mutate(
+    new_segment = Time < lag(Time, default = first(Time)),  # TRUE whenever time resets
+    segment_id  = cumsum(new_segment)) # checks how many segments (obs) there are
 
-# change names of columns
-names(all_cleaning)[c(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)] <- c("observation.id", "daten", "observation.duration", "media.duration", "indiv", "behaviour", "behaviour.type", "time", "comment", "filename")
+# check it's returning two segment ids, and n = # rows
+raw_fixed %>% count(segment_id)
 
-# data format
-all_cleaning$daten <- as.POSIXct(all_cleaning$daten, format = "%Y-%m-%d %H:%M:%OS") # first to date-time
-all_cleaning$daten <- as.Date(all_cleaning$daten) # then date
-all_cleaning <- all_cleaning %>% # then daten
-  mutate(daten = as.numeric(as.Date(daten)) + 25569)
+# then need to assign the times of each video
+# so segment 0, n 0 = 0 seconds
+# segment 1, n 0 = duration of video 1
 
-# rename incorrect individual
-all_cleaning$indiv[all_cleaning$indiv == "BM118"] <- "BM1118"
+# true durations in seconds from video files
+# including video 2, but there's no video 3 so it doesn't actually get applied
+true_durations <- c(`0` = 410, `1` = 302) 
+
+# offset per segment = the last Time value reached in the previous segment
+# so if video 1 is total 30 seconds, when video 2 starts, add 30 seconds offset to all
+segment_offsets <- data.frame(
+  segment_id = as.integer(names(true_durations)),
+  offset = c(0, cumsum(true_durations)[-length(true_durations)]))
+
+raw_fixed <- raw_fixed %>%
+  left_join(segment_offsets, by = "segment_id") %>%
+  mutate(Time_corrected = Time + offset)
+
 
 ```
 
-# On-off times for each individual
-```{r on-off durations}
+### Join MERGED videos
+```{r}
 
-# filter just the On/Off behaviour
-all_cleaning_onoff <- all_cleaning[all_cleaning$behaviour == "On/Off", ] 
+# first, fix col names in new files so they match boris
 
-# get a list of unique indivs
-indivs <- unique(all_cleaning_onoff$indiv) 
 
-# make as numeric
-all_cleaning$observation.duration <- as.numeric(all_cleaning$observation.duration)
-all_cleaning_onoff$observation.duration <- as.numeric(all_cleaning_onoff$observation.duration)
-all_cleaning_onoff$media.duration <- as.numeric(all_cleaning_onoff$media.duration)
-all_cleaning_onoff$time <- as.numeric(all_cleaning_onoff$time)
+# raw_fixed_final <- raw_fixed %>%
+#  mutate(Time = Time_corrected) %>%
+#  dplyr::select(-row_order, -new_segment, -segment_id, -offset, -Time_corrected)
 
+# use this to exclude old version from original upload
+# merged_files <- c("00036 and 00037 coded.tsv",
+                #   "P5210365 and 00045 coded merged.tsv",
+                #   "P5270370 and P5270371 coded.tsv"
+#                  )
+
+# boris_all_cleaning <- boris_all_cleaning %>%
+#  filter(!filename %in% merged_files) %>% # exclud ehere
+#  bind_rows(raw_fixed_final, raw_fixed2_final, raw_fixed3_final) # bring in new ones
+
+
+```
+
+# Create dataframe
+```{r }
 # create an empty data frame with cols for indiv, obs.id, total.dur
 results_all_cleaning <- data.frame(indiv = character(),
                         observation.id = character(),
@@ -135,8 +238,11 @@ results_all_cleaning <- data.frame(indiv = character(),
                         off.timecode   = numeric(),
                         stringsAsFactors = FALSE)
 
+# get a list of unique indivs
+indivs <- unique(all_cleaning_onoff$indiv)
+
 for (s in indivs) { # loop over each indiv
-  sub_s <- longterm_boris_onoff[longterm_boris_onoff$indiv == s, ] # subset for a given indiv "s"
+  sub_s <- all_cleaning_onoff[all_cleaning_onoff$indiv == s, ] # subset for a given indiv "s"
   obs_ids <- unique(sub_s$observation.id)                          # get all observations for a given indiv
 
   for (o in obs_ids) { # loop over each observation
@@ -166,7 +272,7 @@ for (s in indivs) { # loop over each indiv
 # include daten in the results from the all_cleaning boris file
 # otherwise R doesn't know what to match up and creates totals per indiv rather than observation
 results_all_cleaning <- merge(results_all_cleaning,
-                 unique(all_cleaning[, c("indiv", "observation.id", "daten", "observation.duration")]),
+                 unique(all_cleaning_onoff_excl[, c("indiv", "observation.id", "daten", "observation.duration")]),
                  by = c("indiv", "observation.id"),
                  all.x = TRUE)
 
@@ -190,55 +296,1492 @@ results_all_cleaning %>%
 
 ```
 
-# Join group.comp data
-## Get list of dates
-```{r dates}
-# this comes from the Group composition.Rmd
+# Get life history data
+## Get indivs per observation
+```{r indivs x obs}
+# need to create a grid of individuals for each obs to get presence/absence
 
-# need to create a list of all indivs for each date, so can do present/absent based on whether alive in group
-# get list of distinct dates where there's an observation.id
-list_all_cleaning_dates <- results_all_cleaning %>%
-  group_by(observation.id) %>%
-  distinct(daten) %>%
-ungroup()
-# check no dates = NA!
+# get list of sessions for each date
+all_sessions <- results_all_cleaning %>%
+  distinct(daten, observation.id, observation.duration)
 
-# then go back and run Group composition.Rmd for those dates
+# from group.comp, get list of indivs for each date + info
+individuals_per_date <- group.comp %>%
+  distinct(indiv, date, daten, age, sex, dob, em.or.death, 
+           age_category)
+
+# create grid of all individuals (and their info) with each observation
+all_combinations <- individuals_per_date %>%
+  left_join(all_sessions, by = "daten") # join sessions to indivs by date
+
 ```
 
-## Join group comp data
-```{r group comp}
-# bring back in session duration etc information 
-all_cleaning_lh <- group.comp %>%
-  left_join(results_all_cleaning, by = c("indiv", "daten"))
+## Join group.comp
+```{r group.comp}
+# bring in the cleaning data
+all_cleaning_lh <- all_combinations %>% # start with the observations-individuals grid
+  left_join(results_all_cleaning %>%    # join in the cleaning data
+              select(indiv, observation.id, indiv.session.duration,
+                     bout.number, bout.duration, on.timecode, off.timecode),
+            by = c("indiv", "observation.id")) %>%
+  mutate(indiv.session.duration = replace_na(indiv.session.duration, 0),    # then add zeros if didn't clean in a session,
+         bout.duration          = replace_na(bout.duration, 0),             # or in a bout
+         engagement             = ifelse(indiv.session.duration > 0, 1, 0)) # if engaged (ie duration > 0), give 1, if not, 0
+
 
 # double check any weird dates - what's in group.comp but not in r.a.c?
 group.comp %>%
   distinct(daten) %>%
-  anti_join(results_all_cleaning %>% distinct(daten), by = "daten")
+  anti_join(all_cleaning_lh %>% distinct(daten), by = "daten")
 
 
 # next, create a column for field season based on dates of each visit 
 # so can compare across indivs in a close time period
 # e.g. subset to just look at May 2025 to start with
+  
+```
+
+## Add total.cleaners
+```{r total cleaners}
+# adding number of individuals who engaged in each cleaning session
+total.cleaners <- all_cleaning_lh %>%
+  filter(indiv.session.duration > 0) %>%  # only those who actually cleaned
+  group_by(daten, observation.id) %>%
+  summarise(total.cleaners = n_distinct(indiv),
+    .groups = 'drop')
+
+# merge into cleaning_longterm
+all_cleaning_lh <- all_cleaning_lh %>%
+  left_join(total.cleaners, by = c("daten", "observation.id"))
+
+```
+
+## Add pups.on
+```{r }
+# total pups in group and total pups on 
+all_cleaning_lh <- all_cleaning_lh %>% 
+  group_by(observation.id) %>%
+  mutate(total.pups.on = sum(age_category=="pup" & indiv.session.duration >0.01, na.rm = TRUE),
+         total.pups.present = sum(pups.present == "yes", na.rm = TRUE),
+         pups.on.binary = ifelse(any(total.pups.on > 0), "yes", "no")) %>%
+           ungroup()
+
+```
+
+## Add babysitting "absence"
+```{r babysitters}
+
+babysit <- read.csv("C:/Users/kinyonga/Desktop/Leela/Long and short-term cleaning/babysitting_2005-2026.csv", header=T, stringsAsFactors=F) 
+names(babysit)<-tolower(names(babysit)) 
+
+# get distinct indiv/date combinations where babysitting occurred
+babysit_events <- babysit %>%
+  filter(!is.na(bs) & bs != "") %>% # remove any weird blanks
+  distinct(bs, daten) %>% # unique indiv/date combinations
+  rename(indiv = bs)
+
+all_cleaning_lh <- all_cleaning_lh %>%
+  left_join(babysit_events %>%
+            mutate(present = "absent"), # create present column,  fill with "absent" to match all babysitters
+            by = c("indiv", "daten")) %>%
+  mutate(present = ifelse(is.na(present), "present", present)) # if indiv = NA, then "present", otherwise fill with default in present column (i.e., absent)
+
+# then  need to work out what to do to exclude, because this is a rough guess
+# some marked as babysitting will in fact have been present cleaning, because they don't do it all day
+# if babysitter, absent on that day unless engage??
+
+```
+
+## Exclude < 6 mnths
+```{r exclude juvs}
+
+# remove individuals below 6 months of age
+# otherwise seeing extraneous pups
+
+# cleaning_longterm <- cleaning_longterm %>%
+#  filter(age >= 182.5)
+
+```
+
+# Eggsperiment
+*Subset only eggsperiment dates.*
+```{r}
+
+# get the eggsperiment data file
+treatment <- read.csv("C:/Users/kinyonga/Desktop/Leela/Long and short-term cleaning/eggsperiment dates.csv", header = T, stringsAsFactors = F)
+names(treatment)<-tolower(names(treatment)) # make all lower case
+names(treatment)[names(treatment) == 'subject'] <- 'indiv' # renames columns from subject to indiv
+
+# list_all_cleaning_dates - from All cleaning.Rmd
+list_all_egg_dates <- treatment %>%
+  distinct(daten) %>%
+  filter(!is.na(daten)) 
+
+all_cleaning_lh_eggs <- list_all_egg_dates %>%
+  left_join(all_cleaning_lh, by = c("daten"))
 
 
 ```
 
-# Fill blanks with zeros
-```{r zeros}
+# Create overlaps
+## Dyads per bout
+```{r dyads}
+# create dyads
 
-# if you didn't clean, fill indiv.session.duration and bout.duration with 0
-# leave timecodes with NA
+# right so the issue here is we've got the stupid bouts
+# but we need them because indivs get on-off multiple times 
+# could be in the samme session as an indiv but not on at the same time
+# so, need to duplicate everyone per bout??
+all_cleaning_overlap_bout <- all_cleaning_lh %>%
+inner_join(all_cleaning_lh, 
+           by = c("daten", "date", "observation.id", "observation.duration"),
+           suffix = c(".a", ".b")) %>%
+# remove the self-pairs and duplicated dyads
+  filter(indiv.a != indiv.b) %>% # delete indiv a where it's the same as indiv a
+  filter(indiv.a < indiv.b) # only keeps dyads where indiv b is smaller than indiv b
+# so, A-B, not B-A, A-C, not C-A, etc
+# this means some indivs will appear more often as indiv.a and others more often as indiv.b?
 
-all_cleaning_lh$indiv.session.duration[is.na(all_cleaning_lh$indiv.session.duration)] <- 0
-all_cleaning_lh$bout.duration[is.na(all_cleaning_lh$bout.duration)] <- 0
+# then, add columns
+# overlap.bout.binary = did you overlap with indiv.b in a bout?
+# overlap.bout.duration = how long for?
+all_cleaning_overlap_bout <- all_cleaning_overlap_bout %>%
+mutate(overlap.bout.binary = ifelse(on.timecode.a < off.timecode.b & # overlap per bout
+                          off.timecode.a > on.timecode.b, "1", "0"), # 1 if overlap, 0 if not, NA if neither engaged
+       overlap.bout.duration = ifelse(overlap.bout.binary == "1", # if you do overlap
+         pmin(off.timecode.a, off.timecode.b) -   # assign duration
+         pmax(on.timecode.a,  on.timecode.b), 0)) # if not, give 0, or NA if 
+# use pmin and pmax (parallel min/max) - p looks at  row rather than down the col
+
+all_cleaning_overlap_bout$overlap.bout.binary <- as.numeric(all_cleaning_overlap_bout$overlap.bout.binary)
+
+# replace NAs for when they didn't overlap
+# note didn't overlap could be because a) did not engage or b) did engage but not simultaneously
+all_cleaning_overlap_bout <- all_cleaning_overlap_bout %>%
+  mutate(overlap.bout.binary = replace_na(overlap.bout.binary, 0),
+         overlap.bout.duration = replace_na(overlap.bout.duration, 0))
+
+# keep only indivs alive at the same time
+all_cleaning_overlap_bout <- all_cleaning_overlap_bout %>%
+  group_by(indiv.a, indiv.b, observation.id, daten) %>%
+  mutate(alive.together = ifelse(dob.a < em.or.death.b &  # first was born before second died
+                          em.or.death.a > dob.b, "yes", "no"), # first died after second was born
+  .groups = "drop") %>% 
+  filter(alive.together == "yes")
+
+```
+
+## Range overlapping indivs
+*Min and max number of individuals on at the same time.*
+```{r range indivs on } 
+
+# how many individuals overlap with each indiv.first per bout per obs
+all_cleaning_overlap_bout <- all_cleaning_overlap_bout %>%
+  filter(overlap.bout.binary == 1) %>%         # only overlapping pairs
+  group_by(observation.id, indiv.a) %>%
+  mutate(n.simultaneous = n_distinct(indiv.b), # how many b indivs overlap with a for that bout?
+         .groups = "drop") 
+
+n_distinct(all_cleaning_overlap_bout$observation.id
+           [all_cleaning_overlap_bout$pups.on.binary.a == "yes" | 
+            all_cleaning_overlap_bout$pups.on.binary.b == "yes"], ) # 23
+
+set.seed(222)
+# get 20 random observations (there are 23 total)
+random_overlap_obs <- all_cleaning_overlap_bout %>%
+  filter(pups.on.binary.a == "yes" | pups.on.binary.b == "yes") %>% # filter by, a pup on
+  distinct(observation.id) %>%
+  slice_sample(n = 20) %>%
+  pull(observation.id)
+
+# for those 20 random obs where pups also engage
+# look within for range of individuals on 
+all_cleaning_overlap_bout %>%
+  filter(observation.id %in% random_overlap_obs) %>%
+  group_by(observation.id) %>%
+  summarise(min.simultaneous = min(n.simultaneous, na.rm = TRUE),
+            max.simultaneous = max(n.simultaneous, na.rm = TRUE),
+        .groups = "drop") # 1-18
+
+mean(all_cleaning_overlap_bout$n.simultaneous[
+     all_cleaning_overlap_bout$pups.on.binary.a == "yes" | 
+      all_cleaning_overlap_bout$pups.on.binary.b == "yes"], ) # mean 8 on same time as a pup
+                                                
+                                                
+```
+
+## Dyads per session
+```{r}
+# collapse to session-level data
+
+# group by obs and summarise
+# want to sum bout durations and see if any overlap in them
+all_cleaning_overlap_session <- all_cleaning_overlap_bout %>%
+  group_by(indiv.a, indiv.b, observation.id, observation.duration, daten) %>%
+  summarise(overlap.session.binary = ifelse(sum(overlap.bout.duration) > 0, "yes", "no"),
+            overlap.session.duration = sum(overlap.bout.duration))
+
+# also filter to only keep dyads where >1 engaged?
+# filter(bout.duration.first > 0 | bout.duration.second > 0) %>%
+# two different questions:
+# do you engage together, out of total ops alive & present to engage together?
+# because looking at overlap during cleaning once engage, not whether engage??
+
+```
+
+## Rejoin life history info
+```{r}
+
+# lh_info_for_overlap <- all_cleaning_lh %>%
+ # select(indiv, age, sex, dob, em.or.death, age_category)
+
+# wait wait wait
+# issue here is that we need to look at a specific subset of the data
+# so that we can get the AGE FOR THAT TIME PERIOD
+# can't do a network of the whole lot, that's silly innit
+
+
+# all_cleaning_overlap_session_lh <- all_cleaning_overlap_session %>%
+#  left_join()
+
+
+```
+
+
+# Obtain the NASA data
+## Location and date range
+```{r}
+
+# Mweya coordinates
+lonlat <- c(29.8917, -0.1940)
+date_range <- c("2005-01-01", "2026-05-01")
+
+```
+
+## Get weather variables
+```{r weather variables}
+# code from Olivia Carter
+# she also has humidity, windspeed, radiation - unnecessary here 
+
+# Temperature (2 m)
+# Corrected mean air temperature at 2 metres (T2M)
+temp_data <- get_power(
+  community = "ag",
+  pars = "T2M",
+  lonlat = lonlat,
+  temporal_api = "daily",
+  dates = date_range)
+head(temp_data)
+
+# Maximum air temperature at 2 metres (T2M_MAX)
+temp_max_data <- get_power(
+  community = "ag",
+  pars = "T2M_MAX",
+  lonlat = lonlat,
+  temporal_api = "daily",
+  dates = date_range)
+head(temp_max_data)
+
+# Minimum air temperature at 2 metres (T2M_MIN)
+temp_min_data <- get_power(
+  community = "ag",
+  pars = "T2M_MIN",
+  lonlat = lonlat,
+  temporal_api = "daily",
+  dates = date_range)
+head(temp_min_data)
+
+# Precipitation
+# Corrected daily total precipitation (PRECTOTCORR)
+precip_data_corr <- get_power(
+  community = "ag",
+  pars = "PRECTOTCORR",
+  lonlat = lonlat,
+  temporal_api = "daily",
+  dates = date_range)
+head(precip_data_corr)
+
+# Wind - behavioural variable, rather than ecological
+# Corrected wind speed at 2 metres (WS2M)
+wind_data_2m <- get_power(
+  community = "ag",
+  pars = "WS2M",
+  lonlat = lonlat,
+  temporal_api = "daily",
+  dates = date_range)
+head(wind_data_2m)
+
+# Wind speed at 10 metres (WS10M)
+wind_data_10m <- get_power(
+  community = "ag",
+  pars = "WS10M",
+  lonlat = lonlat,
+  temporal_api = "daily",
+  dates = date_range)
+head(wind_data_10m)
+
+```
+
+## Fix date columns
+
+```{r fix dates}
+
+# create daten to match with the cleaning data
+temp_data$DATEN <- as.numeric(temp_data$YYYYMMDD) + 25569
+temp_max_data$DATEN <- as.numeric(temp_max_data$YYYYMMDD) + 25569
+temp_min_data$DATEN <- as.numeric(temp_min_data$YYYYMMDD) + 25569
+
+precip_data_corr$DATEN <- as.numeric(precip_data_corr$YYYYMMDD) + 25569
+wind_data_2m$DATEN <- as.numeric(wind_data_2m$YYYYMMDD) + 25569
+
+# rename columns
+names(temp_data)[7] <- "DATE" 
+names(temp_max_data)[7] <- "DATE" 
+names(temp_min_data)[7] <- "DATE" 
+names(precip_data_corr)[7] <- "DATE" 
+names(wind_data_2m)[7] <- "DATE" 
+
+```
+
+# NASA exploratory plots
+## Subsetting dates
+
+```{r subsetting the dates}
+
+# obtain date range
+start_date <- as.Date("2005-01-01")
+end_date   <- as.Date("2026-05-01")
+
+```
+
+## Daily
+
+```{r daily weather}
+
+# subset the dates to 10 years
+temp_10y      <- temp_data %>% filter(DATE >= start_date, DATE <= end_date)
+temp_max_10y  <- temp_max_data %>% filter(DATE >= start_date, DATE <= end_date)
+temp_min_10y  <- temp_min_data %>% filter(DATE >= start_date, DATE <= end_date)
+
+precip_10y    <- precip_data_corr %>% filter(DATE >= start_date, DATE <= end_date)
+wind2_10y     <- wind_data_2m %>% filter(DATE >= start_date, DATE <= end_date)
+
+```
+
+## Monthly
+
+```{r monthly weather}
+
+# grouping by month
+temp_monthly <- temp_data %>%
+  mutate(MONTH = as.Date(format(DATE, "%Y-%m-01"))) %>%
+  group_by(MONTH) %>%
+  summarise(T2M = mean(T2M, na.rm = TRUE), .groups = "drop")
+
+temp_max_monthly <- temp_max_data %>%
+  mutate(MONTH = as.Date(format(DATE, "%Y-%m-01"))) %>%
+  group_by(MONTH) %>%
+  summarise(T2M_MAX = mean(T2M_MAX, na.rm = TRUE), .groups = "drop")
+
+temp_min_monthly <- temp_min_data %>%
+  mutate(MONTH = as.Date(format(DATE, "%Y-%m-01"))) %>%
+  group_by(MONTH) %>%
+  summarise(T2M_MIN = mean(T2M_MIN, na.rm = TRUE), .groups = "drop")
+
+precip_monthly <- precip_data_corr %>%
+  mutate(MONTH = as.Date(format(DATE, "%Y-%m-01"))) %>%
+  group_by(MONTH) %>%
+  summarise(PRECTOTCORR = sum(PRECTOTCORR, na.rm = TRUE), .groups = "drop")
+
+wind_2m_monthly <- wind_data_2m %>%
+  mutate(MONTH = as.Date(format(DATE, "%Y-%m-01"))) %>%
+  group_by(MONTH) %>%
+  summarise(WS2M = mean(WS2M, na.rm = TRUE), .groups = "drop")
+
+```
+
+## Yearly
+
+```{r yearly weather}
+
+# group by yearly 
+temp_yearly <- temp_data %>%
+  mutate(YEAR = as.integer(format(DATE, "%Y"))) %>%
+  group_by(YEAR) %>%
+  summarise(T2M = mean(T2M, na.rm = TRUE), .groups = "drop")
+
+temp_max_yearly <- temp_max_data %>%
+  mutate(YEAR = as.integer(format(DATE, "%Y"))) %>%
+  group_by(YEAR) %>%
+  summarise(T2M_MAX = mean(T2M_MAX, na.rm = TRUE), .groups = "drop")
+
+temp_min_yearly <- temp_min_data %>%
+  mutate(YEAR = as.integer(format(DATE, "%Y"))) %>%
+  group_by(YEAR) %>%
+  summarise(T2M_MIN = mean(T2M_MIN, na.rm = TRUE), .groups = "drop")
+
+precip_yearly <- precip_data_corr %>%
+  mutate(YEAR = as.integer(format(DATE, "%Y"))) %>%
+  group_by(YEAR) %>%
+  summarise(PRECTOTCORR = sum(PRECTOTCORR, na.rm = TRUE), .groups = "drop")
+
+wind_2m_yearly <- wind_data_2m %>%
+  mutate(YEAR = as.integer(format(DATE, "%Y"))) %>%
+  group_by(YEAR) %>%
+  summarise(WS2M = mean(WS2M, na.rm = TRUE), .groups = "drop")
+
+
+```
+
+# Get NASA and merge
+
+```{r merge weather}
+
+# get the above variables for:
+  # each date in the videos
+  # day before
+  # 30 days before
+  # 60 days before (reproductive cycle)
+  # 90 days before
+  # 12 months before
+
+# first merge all the weather data together
+weather_daily <- temp_data %>%
+  select(DATEN, T2M) %>%
+  full_join(temp_max_data   %>% select(DATEN, T2M_MAX),     by = "DATEN") %>%
+  full_join(temp_min_data   %>% select(DATEN, T2M_MIN),     by = "DATEN") %>%
+  full_join(precip_data_corr %>% select(DATEN, PRECTOTCORR), by = "DATEN") %>%
+  full_join(wind_data_2m    %>% select(DATEN, WS2M),        by = "DATEN") %>%
+  arrange(DATEN)
+
+# to lower case
+names(weather_daily)<-tolower(names(weather_daily)) 
+
+# rename columns
+names(weather_daily)[2] <- "temp_mean" # rename column number 2
+names(weather_daily)[3] <- "temp_max" 
+names(weather_daily)[4] <- "temp_min" 
+names(weather_daily)[5] <- "precip" 
+names(weather_daily)[6] <- "wind" 
+
+# then create a function based on the date of interest
+# this will go over the dates of the videos and for each one
+# automatically pull the day of, 1, 30, 90 days before
+
+# the 30 and 90 days exclude today, so could run today for behaviour
+# though would still likely have correlated weather with yesterday
+pull_weather <- function(target_date) {
+  day_of      <- weather_daily %>% filter(daten == target_date) # from weather_daily, filter dates based off date of interest and -1, -30, etc
+  day_before  <- weather_daily %>% filter(daten == target_date - 1)
+  last_week   <- weather_daily %>% filter(daten == target_date - 7, daten <= target_date -1)
+  last_2weeks   <- weather_daily %>% filter(daten == target_date - 14, daten <= target_date -1)
+  last_30     <- weather_daily %>% filter(daten >= target_date - 30, daten <= target_date - 1)
+  last_60     <- weather_daily %>% filter(daten >= target_date - 60, daten <= target_date - 1)
+  last_90     <- weather_daily %>% filter(daten >= target_date - 90, daten <= target_date - 1)
+  last_6mnth <- weather_daily %>% filter(daten >= target_date - 182.5, daten <= target_date - 30)
+  last_12mnth <- weather_daily %>% filter(daten >= target_date - 365, daten <= target_date - 30)
+  
+  tibble( # for the target date, create a table (tibble) of the below data
+    daten = target_date, # reruns for each new target date
+    temp_mean_today        = day_of$temp_mean[1],
+    temp_max_today    = day_of$temp_max[1],
+    temp_min_today    = day_of$temp_min[1],
+    precip_today     = day_of$precip[1],
+    wind2m_today     = day_of$wind[1], # only want wind for today and yesterday as behavioural
+
+    temp_mean_yesterday        = day_before$temp_mean[1],
+    temp_max_yesterday    = day_before$temp_max[1],
+    temp_min_yesterday    = day_before$temp_min[1],
+    precip_yesterday     = day_before$precip[1],
+    wind2m_yesterday     = day_before$wind[1],
+  
+    temp_mean_week      = mean(last_week$temp_mean, na.rm = TRUE),
+    precip_sum_week    = sum(last_week$precip, na.rm = TRUE),
+    
+    temp_mean_2weeks      = mean(last_2weeks$temp_mean, na.rm = TRUE),
+    precip_sum_2weeks    = sum(last_2weeks$precip, na.rm = TRUE),
+
+    temp_mean_30d      = mean(last_30$temp_mean, na.rm = TRUE),
+    temp_max_mean_30d  = mean(last_30$temp_max, na.rm = TRUE),
+    temp_min_mean_30d  = mean(last_30$temp_min, na.rm = TRUE),
+    precip_sum_30d    = sum(last_30$precip, na.rm = TRUE), # total rainfall rather than mean
+
+    temp_mean_60d      = mean(last_60$temp_mean, na.rm = TRUE),
+    precip_sum_60d    = sum(last_60$precip, na.rm = TRUE),
+
+    temp_mean_90d      = mean(last_90$temp_mean, na.rm = TRUE),
+    precip_sum_90d    = sum(last_90$precip, na.rm = TRUE), # total rainfall rather than mean
+
+    temp_mean_6mnth      = mean(last_6mnth$temp_mean, na.rm = TRUE),
+    precip_sum_6mnth    = sum(last_6mnth$precip, na.rm = TRUE),
+    
+    temp_mean_12mnth      = mean(last_12mnth$temp_mean, na.rm = TRUE),
+    precip_sum_12mnth    = sum(last_12mnth$precip, na.rm = TRUE) # total rainfall rather than mean
+  )
+}
+
+# get video dates and run function over them
+video_dates <- all_cleaning_lh %>%
+  distinct(daten) %>%
+  pull(daten)
+
+weather_dates <- purrr::map_dfr(video_dates, pull_weather)
+# purrr (tidyverse) runs the function above once per date, acting like a for loop but less texty
+# map_dfr takes the list, applies function to each element one at a time, and stacks them together by row: dfr = "data frame, row-bind"
+
+# then merge back together into cleaning_longterm
+all_cleaning_lh <- all_cleaning_lh %>%
+  left_join(weather_dates, by = "daten")
+
+# check there aren't any duplicated individuals in a given session
+# longterm_unique_sessions %>% count(daten, observation.id) %>% filter(n > 1)
+# group.comp %>% count(indiv, daten) %>% filter(n > 1)
+# group.comp %>% filter(indiv == "BF1008", daten == 45789) # check a specific indiv
+
+```
+
+## Scale weather data
+
+```{r scale weather}
+
+# scale em
+all_cleaning_lh$precip_today_scale <- scale(all_cleaning_lh$precip_today)
+all_cleaning_lh$temp_mean_today_scale <- scale(all_cleaning_lh$temp_mean_today)
+
+all_cleaning_lh$precip_yesterday_scale <- scale(all_cleaning_lh$precip_yesterday)
+all_cleaning_lh$temp_mean_yesterday_scale <- scale(all_cleaning_lh$temp_mean_yesterday)
+
+all_cleaning_lh$precip_sum_week_scale <- scale(all_cleaning_lh$precip_sum_week)
+all_cleaning_lh$temp_mean_week_scale <- scale(all_cleaning_lh$temp_mean_week)
+
+all_cleaning_lh$precip_sum_2week_scale <- scale(all_cleaning_lh$precip_sum_2weeks)
+all_cleaning_lh$temp_mean_2week_scale <- scale(all_cleaning_lh$temp_mean_2weeks)
+
+all_cleaning_lh$precip_sum_30d_scale <- scale(all_cleaning_lh$precip_sum_30d)
+all_cleaning_lh$temp_mean_30d_scale <- scale(all_cleaning_lh$temp_mean_30d)
+
+all_cleaning_lh$precip_sum_60d_scale <- scale(all_cleaning_lh$precip_sum_60d)
+all_cleaning_lh$temp_mean_60d_scale <- scale(all_cleaning_lh$temp_mean_60d)
+
+all_cleaning_lh$precip_sum_90d_scale <- scale(all_cleaning_lh$precip_sum_90d)
+all_cleaning_lh$temp_mean_90d_scale <- scale(all_cleaning_lh$temp_mean_90d)
+
+all_cleaning_lh$precip_sum_6mnth_scale <- scale(all_cleaning_lh$precip_sum_6mnth)
+all_cleaning_lh$temp_mean_6mnth_scale <- scale(all_cleaning_lh$temp_mean_6mnth)
+
+all_cleaning_lh$precip_sum_12mnth_scale <- scale(all_cleaning_lh$precip_sum_12mnth)
+all_cleaning_lh$temp_mean_12mnth_scale <- scale(all_cleaning_lh$temp_mean_12mnth)
+
+```
+
+
+## Add seasons
+
+```{r seasons}
+
+# add a column based on date for season
+# case when
+# Mar-June = wet 
+# July = Sept = dry
+# oct - Nov = wet
+# Dec - Feb = dry
+
+all_cleaning_lh <- all_cleaning_lh %>%
+  mutate(
+    date = as.Date(daten, origin = "1899-12-30"), # add a date column first 
+    month = month(date), # then create month column 
+    season = case_when( # so can create seasons
+      month %in% c(3, 4, 5, 6, 10, 11) ~ "wet",
+      month %in% c(1, 2, 7, 8, 9, 12) ~ "dry"
+    )
+  )
+
+# season and weather correlations
+cor(all_cleaning_lh$precip_sum_6mnth, as.numeric(all_cleaning_lh$season == "wet"))
+cor(all_cleaning_lh$temp_mean_6mnth, as.numeric(all_cleaning_lh$season == "wet"))
+
+# highly correlated - so don't include both temp variables and season - choose one or the other
+
+```
+
+## Duration subset
+```{r duration subset}
+# create a dataset which just has cleaning durations > 0 
+# i.e. to only investigate indivs which clean
+all_cleaning_lh_dur <- all_cleaning_lh[all_cleaning_lh$indiv.session.duration > 0, ]
+
+# was getting warnings so scaling the continuous variables
+all_cleaning_lh_dur$age_scale <- scale(all_cleaning_lh_dur$age)
+
+all_cleaning_lh$age_scale <- scale(all_cleaning_lh$age)
+
+
+```
+
+## Group-level stats
+```{r group stats}
+
+# note - including total.sessions here, though for this subset of data I have specifically only selected one session for each date
+all_cleaning_lh <- all_cleaning_lh %>%
+  group_by(date) %>% # all of this according to date - so one row per date
+  mutate(
+    prop.mongooses.engage.date = total.cleaners/pack.size,
+    mean.session.length = mean(observation.duration),
+    total.sessions = n_distinct(observation.id) # n() just counts number of rows, n_distinct is unique sessions
+    ) %>%
+  ungroup()
+
+# merge together
+daily_longterm <- all_cleaning_lh %>%
+  distinct(date, daten, prop.mongooses.engage.date, mean.session.length, total.sessions, season, temp_mean_today, precip_today, precip_sum_30d_scale, precip_sum_6mnth_scale)
+
+# get mean cleaning duration OF INDIVS WHO DID CLEAN
+mean_dur_cleaners <- all_cleaning_lh_dur %>% # this gets the new column on its own, otherwise would have ended up with all the columns again and been unable to merge into daily_longterm
+  group_by(date) %>% # get per date
+  summarise(
+    mean.cleaning.dur = mean(indiv.session.duration),
+    .groups = "drop")
+
+# bring in the above to daily_longterm
+daily_longterm <- daily_longterm %>%
+  left_join(
+    mean_dur_cleaners, by = "date")
+
+# we need to get distinct dates, because otherwise this is duplicated across indivs -> pseudoreplication
+
+
+```
+
+# Data available per indiv
+```{r indiv availability}
+
+# IMPORTANTE NOTE HERE:
+# the random dates I've chosen show a lot of indivs but very few of the SAME indivs
+# need to get all the data for each time period before I can start looking at individual responses to weather
+# otherwise there's only a dozen cleaning sessions for some of them (or less for the pups)
+
+# I want to see the number of distinct dates an individual was in the group for
+# and number of distinct obs.ids it was present for 
+
+# mutate keeps all of the original rows
+# summarise would collapse them down to one row per indiv, which is what we want
+
+availability <- all_cleaning_lh %>%
+  group_by(indiv) %>%
+  summarise(
+     available.sessions = n_distinct(observation.id),
+     available.dates = n_distinct(date),
+     .groups = "drop" # don't forget to ungroup again!
+  ) 
+
+# %>% arrange(available.sessions) - could also do this, which orders by number of sessions available for
+# but can just fiddle with that in the viewer regardless for now 
+
+
+# ideally what do we need? at least 15 data points for dry and 15 for wet per indiv?
+# so each needs to have 30 points, exclude if not?
+
+
+```
+
+# DO THIS ^
+*Need to then exclude individuals who are not actually present!!*
+
+# Numbers
+
+```{r numbers}
+
+# to view specific columns (which can also be used to select specific ones and create a new df)
+all_cleaning_lh %>%
+select(prop.mongooses.engage, total.cleaners, total.sessions) %>% 
+  View()
+
+summary(all_cleaning_lh)
+
+# ------------------------------------------------------------ 
+# n indivs = 103
+# 126 if including eggs (but note this probably includes pups)
+length(unique(all_cleaning_lh$indiv))
+
+# ------------------------------------------------------------ 
+# n total indivs engaging = 73
+# 86 including eggs
+indivs_engaging <- all_cleaning_lh %>%
+  filter(engagement == 1) %>%
+  summarise(
+    total.engagers = n_distinct(indiv))
+
+range(indivs_engaging$total.engagers)
+
+# ------------------------------------------------------------ 
+# proportion of pack to engage on a given date
+mean(all_cleaning_lh$prop.mongooses.engage.date)
+mean(all_cleaning_lh$prop.mongooses.engage.date[all_cleaning_lh$season=="dry"], )
+mean(all_cleaning_lh$prop.mongooses.engage.date[all_cleaning_lh$season=="wet"], )
+
+# ------------------------------------------------------------ 
+# range indivs PRESENT per session = 37-53
+sessions_per_indiv <- all_cleaning_lh %>%
+  filter(age > 90) %>%
+  group_by(observation.id) %>%
+  summarise(
+    sessions.indiv = n_distinct(indiv))
+  
+range(sessions_per_indiv$sessions.indiv) # 38-76, including eggs, not including pups
+
+# ------------------------------------------------------------ 
+# range unique indivs engaging per session = 1-23
+# mean = 4.4
+indivs_in_session <- all_cleaning_lh %>%
+  filter(engagement == 1) %>% # i.e. indivs which did engage, not just present
+  group_by(daten, observation.id) %>% # distinct observations per date
+  summarise(indivs.engaging = n_distinct(indiv), 
+            .groups = "drop")
+
+range(indivs_in_session$indivs.engaging) # 1=29
+mean(indivs_in_session$indivs.engaging) # 5.8
+
+# this is also in total.cleaners as filtered above... check the same
+range(all_cleaning_lh$total.cleaners) # 1-24
+
+# ------------------------------------------------------------ 
+# range number of sessions engaged per indiv = 0-8
+# range of sessions present for = 2-42
+indiv_sessions <- all_cleaning_lh %>%
+  group_by(indiv) %>%
+  summarise(
+    session.present.indiv = n_distinct(observation.id), # sessions for which present
+    total.engage.per.indiv = sum(engagement))           # sessions for which engaged
+
+range(indiv_sessions$session.present.indiv) 
+# 1-93 sessions for which present (only 2 indivs at 1 and 2, rest 10+)
+
+range(indiv_sessions$total.engage.per.indiv) 
+# 0-45 in which engaged
+
+# ------------------------------------------------------------ 
+# n sessions = 42
+# 93 inc eggs
+length(unique(all_cleaning_lh$observation.id))
+
+# ------------------------------------------------------------ 
+# n dates = 39
+# 47 inc eggs?
+length(unique(all_cleaning_lh$daten))
+
+# ------------------------------------------------------------ 
+# n dates per season
+# dry = 25. wet = 14
+season_dates <- all_cleaning_lh %>%
+  group_by(season) %>%
+  summarise(
+    dates.per.season = n_distinct(daten))
+
+# ------------------------------------------------------------ 
+# mean length cleaning session total and per indiv
+mean(all_cleaning_lh$observation.duration)
+mean(all_cleaning_lh$observation.duration[all_cleaning_lh$season=="dry"], ) # 156
+mean(all_cleaning_lh$observation.duration[all_cleaning_lh$season=="wet"], ) # 104
+
+mean(all_cleaning_lh_dur$indiv.session.duration)
+
+# ------------------------------------------------------------ 
+# prop group engagement in dry vs wet
+mean(all_cleaning_lh$engagement[all_cleaning_lh$season=="wet"], )
+
+# ------------------------------------------------------------ 
+# engagement per season 
+mean(all_cleaning_lh$total.cleaners[all_cleaning_lh$season=="dry"], )
+mean(all_cleaning_lh$total.cleaners[all_cleaning_lh$season=="wet"], )
+
+# ------------------------------------------------------------ 
+nh_stats_fromlongterm <- all_cleaning_lh %>%
+  filter(age <= 56)
+
+```
+
+
+# Running GLMMs
+## VIF check
+
+```{r vif}
+
+library(car)
+
+# have to fit a basic model without random effects for VIFs
+weather_model <- lm(engagement ~ precip_sum_6mnth_scale + temp_mean_6mnth_scale,
+            data = all_cleaning_lh)
+
+vif(weather_model)
+
+# looking collinear 
+# >5 for both temp and precip - going to remove temp, less indicative of ecology 
+
+dates_model <- lm(engagement ~ precip_sum_6mnth_scale + precip_sum_30d_scale + date,
+            data = all_cleaning_lh)
+
+vif(dates_model) # vif is 3.7... 
+
+
+```
+
+## Engagement
+
+```{r glmms}
+
+# engagement
+longterm_engagement_6mnth <- glmmTMB(engagement ~ precip_sum_6mnth_scale + precip_sum_30d_scale +
+                               sex + age + (1 | indiv), # + (1 | daten), 
+                               family = binomial,
+                               data = all_cleaning_lh)
+summary(longterm_engagement_6mnth)
+
+# want to avoid overlap with previous period of data collection for cleaning
+
+# adding date as random effect removes significance
+# BUT it'll presumably be collinear with date, because rainfall is on each date
+# also, as it's mostly just one cleaning session/date, we don't want this to remove any other individual variance
+
+# overdispersion, zero inflation, etc
+library(DHARMa)
+diagnose_longterm <- simulateResiduals(longterm_engagement_6mnth)
+plot(diagnose_longterm) # no sig issues
+
+```
+
+### T-test
+```{r}
+
+ttest_weather <- season_egg_consistency %>%
+  select(engagement.wet, engagement.dry)
+
+t.test(ttest_weather$engagement.wet, ttest_weather$engagement.dry, paired = TRUE)
+
+
+```
+
+
+## Duration
+
+```{r duration}
+
+# glmm for duration
+# offset by length of session
+longterm_duration <- glmmTMB(indiv.session.duration ~ precip_sum_6mnth_scale + precip_sum_30d_scale + 
+                             age_scale + sex +
+                             offset(log(observation.duration)) + (1 | indiv), # + (1 | daten),
+                                    family = Gamma(link = "log"), 
+                                    data = all_cleaning_lh_dur)
+summary(longterm_duration)
+# no effect of anything on cleaning duration
+
+```
+
+### ranef
+
+```{r random effects}
+
+library(lattice) 
+ranef(longterm_engagement_6mnth)
+
+ranef(longterm_duration)
+
+```
+
+## Group effect models
+*No effect of weather on any of these variables. Also ran ~ season, and no effect there either.*
+
+```{r group data}
+
+# looking at proportion of the pack which engages
+# mean mongoose duration
+# length of cleaning sessions
+
+# does proportion of mongooses in the pack engaging vary with weather in 6mnth / 30d prior?
+prop_engagement <- glmmTMB(prop.mongooses.engage.date ~ precip_sum_6mnth_scale, 
+                                    family = binomial,
+                                    data = daily_longterm)
+summary(prop_engagement)
+# no effect of weather on proportion of geese engaging
+
+prop_engagement_30 <- glmmTMB(prop.mongooses.engage.date ~ precip_sum_30d_scale, 
+                                    family = binomial,
+                                    data = daily_longterm)
+summary(prop_engagement_30)
+# no effect of weather on proportion of geese engaging
+
+
+# does length of cleaning session depend on weather?
+length_session <- glmmTMB(mean.session.length ~ precip_sum_6mnth_scale,
+                                    family = Gamma(link = "log"), 
+                                    data = daily_longterm)
+summary(length_session)
+# no effect for length of a cleaning session
+
+# does average mongoose duration across a day vary with weather?
+mean_mongoose_duration <- glmmTMB(mean.cleaning.dur ~ precip_sum_6mnth_scale +
+                                    offset(log(mean.session.length)), # rather than obs.duration because this is across days not sessions
+                                    family = Gamma(link = "log"), 
+                                    data = daily_longterm)
+summary(mean_mongoose_duration)
+
+# season?
+mean_mongoose_duration_season <- glmmTMB(mean.cleaning.dur ~ season +
+                                    offset(log(mean.session.length)), # rather than obs.duration because this is across days not sessions
+                                    family = Gamma(link = "log"), 
+                                    data = daily_longterm)
+summary(mean_mongoose_duration_season)
+
+
+library(DHARMa)
+sim_res <- simulateResiduals(mean_mongoose_duration)
+plot(sim_res) # looks fine - all n.s.
+
+# plotting to see what it looks like
+ggplot(daily_longterm, aes(x = precip_sum_6mnth_scale, y = mean.cleaning.dur)) +
+  geom_point() +
+  geom_smooth(method = "loess") +
+  theme_minimal()
+
+```
+
+
+
+## Weather slopes
+```{r random slopes like eggs}
+# with random slopes for weather - need more data before can do this
+longterm_engagement_slopes <- glmmTMB(engagement ~ precip_sum_6mnth_scale + sex + age + 
+                               (1 + precip_sum_6mnth_scale | indiv), 
+                               family = binomial,
+                               data = all_cleaning_lh)
+summary(longterm_engagement_slopes)
+
+plot(ggpredict(longterm_engagement_6mnth, terms = c("precip_sum_6mnth_scale")))
+
+```
+
+
+# Session length season
+```{r session length}
+
+session_length_season <- glmmTMB(observation.duration ~ precip_sum_6mnth_scale + precip_sum_30d_scale,
+                           family = gaussian,
+                           data = all_cleaning_lh)
+summary(session_length_season)
+# cleaning longer in the dry season but following periods of heavier rainfall
+
+plot(all_cleaning_lh$observation.duration ~ all_cleaning_lh$precip_sum_6mnth_scale)
+boxplot(all_cleaning_lh$observation.duration ~ all_cleaning_lh$season)
+
+
+```
+
+
+# # Sessions per season
+*Can only do once have looked at all sessions in a time period. This subset does not show all data.*
+
+```{r number of sessions}
+
+# I want to look at number of sessions in rainy vs dry weather 
+# so get number of sessions per week and month and then look at count ~ rainfall
+
+glimpse(all_cleaning_lh) # useful for seeing columns when there are too many
+
+# get columns for month and week
+all_cleaning_lh1 <- all_cleaning_lh %>%
+  mutate(
+  year_month = month(date), # floor_date assigns first day of the month_year to that whole month
+    year_week = week (date))
+
+# bring in number of sessions per week
+sessions_by_week <- all_cleaning_lh1 %>%
+  group_by(year_week) %>%
+  summarise(sessions.week = n_distinct(observation.id),
+             season = first(season),   # one season label per week
+            .groups = "drop")
+
+# get weekly rainfall
+rainfall_by_week <- all_cleaning_lh1 %>%
+  group_by(year_week) %>%
+  summarise(
+    rainfall.week = sum(precip_today, na.rm = TRUE),
+    .groups = "drop")
+  
+
+# left join
+sessions_by_week <- sessions_by_week %>%
+  left_join(rainfall_by_week, by = "year_week")
+
+# model
+sessions_model <- glmmTMB(sessions.week ~ rainfall.week,
+                           family = poisson,
+                           data = sessions_by_week)
+summary(sessions_model)
+
+# then check overdispersion
+performance::check_overdispersion(sessions_model)
+
+```
+
+
+# Basic graphs
+
+```{r basic graphs}
+
+glimpse(all_cleaning_lh)
+
+par(mfrow = c(1, 2))
+
+# engagement and duration ~ rainfall
+plot(all_cleaning_lh$engagement ~ all_cleaning_lh$precip_sum_60d,
+     xlab = "Total rainfall over last 60 days", ylab = "Cleaning engagement",
+     pch = 19) 
+
+plot(all_cleaning_lh$indiv.session.duration ~ all_cleaning_lh$precip_sum_60d,
+     xlab = "Total rainfall over last 60 days", ylab = "Cleaning duration",
+     pch = 19)
+
+
+# engagement and duration ~ season
+boxplot(all_cleaning_lh$engagement ~ all_cleaning_lh$season,
+        xlab = "Season", ylab = "Cleaning engagement")
+
+boxplot(all_cleaning_lh$indiv.session.duration ~ all_cleaning_lh$season,
+        xlab = "Season", ylab = "Cleaning duration")
+
+```
+
+# ggplots
+
+```{r ggplots}
+# demo("colors")
+
+# DURATION
+# using the original glmm
+pred_dur_6_mnth <- ggpredict(longterm_duration, terms = "precip_sum_6mnth_scale",
+  condition = c(observation.duration = 1)) # for the offset to be fixed
+precip_centre <- mean(all_cleaning_lh$precip_sum_6mnth, na.rm = TRUE)
+precip_sd     <- sd(all_cleaning_lh$precip_sum_6mnth, na.rm = TRUE)
+
+plot(pred_dur_6_mnth, colors = "cornflowerblue") +
+  labs(x = "Rainfall in the past 6 months (mm)", y = "Individual duration", 
+       title = NULL) +
+  scale_x_continuous(
+    breaks = seq(-2, 1.5, by = 0.8),  
+    labels = function(z) round(z * precip_sd + precip_centre, 0)) +
+  theme(
+      panel.background = element_rect(fill = "white", colour = NA),
+      plot.background  = element_rect(fill = "white", colour = NA),
+      panel.grid.major = element_line(colour = "grey90"),
+      panel.grid.minor = element_blank(),
+      axis.title = element_text(size = 14), 
+      axis.text.x = element_text(size = 12),   # the rainfall numbers on the x-axis
+      axis.text.y = element_text(size = 12))   # the engagement/duration numbers on the y-axes
+
+# ENGAGEMENT
+# to plot without the scale effect WHILE keeping scale in the information:
+
+# FOR 6 MONTHS PRIOR
+pred_6_mnth <- ggpredict(longterm_engagement_6mnth, terms = "precip_sum_6mnth_scale")
+
+precip_centre <- mean(all_cleaning_lh$precip_sum_6mnth, na.rm = TRUE)
+precip_sd     <- sd(all_cleaning_lh$precip_sum_6mnth, na.rm = TRUE)
+
+plot(pred_6_mnth, colors = "#357CB5") +
+  labs(x = "Cumulative rainfall in the past 6 months (mm)", y = "Individual engagement", 
+       title = NULL) +
+  scale_x_continuous(
+    breaks = seq(-2, 1.8, by = 0.8),  
+    labels = function(z) round(z * precip_sd + precip_centre, 0),
+    expand = c(0, 0)) +
+    theme(
+      panel.background = element_rect(fill = "white", colour = NA),
+      plot.background  = element_rect(fill = "white", colour = NA),
+      panel.grid.major = element_line(colour = "grey95"),
+      panel.grid.minor = element_blank(),
+      axis.title = element_text(size = 16), 
+      axis.text.x = element_text(size = 14),   # the rainfall numbers on the x-axis
+      axis.text.y = element_text(size = 14))   # the engagement/duration numbers on the y-axes
+
+range(pred_6_mnth$x)  # check the scaled min/max being plotted
+
+?color
+
+# FOR 30D PRIOR
+
+pred_30d <- ggpredict(longterm_engagement_6mnth, terms = "precip_sum_30d_scale")
+
+precip_centre <- mean(all_cleaning_lh$precip_sum_30d, na.rm = TRUE)
+precip_sd     <- sd(all_cleaning_lh$precip_sum_30d, na.rm = TRUE)
+
+plot(pred_30d, colors = "#357CB5") +
+  labs(x = "Cumulative rainfall in the past 30 days (mm)", y = "Individual engagement", 
+       title = NULL) +
+  scale_x_continuous(
+    breaks = seq(-2, 1.8, by = 0.8),  
+    labels = function(z) round(z * precip_sd + precip_centre, 0),
+      expand = c(0, 0)) +
+    theme(
+      text = element_text(colour = "black"),
+      panel.background = element_rect(fill = "white", colour = NA),
+      plot.background  = element_rect(fill = "white", colour = NA),
+      panel.grid.major = element_line(colour = "grey95"),
+      panel.grid.minor = element_blank(),
+      axis.title = element_text(size = 16), 
+      axis.text.x = element_text(size = 14),   # the rainfall numbers on the x-axis
+      axis.text.y = element_text(size = 14))   # the engagement/duration numbers on the y-axes
+
+range(pred_30d_df$x)  # check the actual scaled min/max being plotted
+
+
+```
+
+# Consistent cleaners
+```{r}
+
+all_cleaning_lh_consistent <- all_cleaning_lh %>%
+  filter(! indiv %in% c("BF1008", "BM998", "BM999", "BM981", "BF1039")) %>%
+  filter(age > 180) %>% # to have been alive and cleaning in 1 dry and 1 wet
+  filter(!is.na(observation.id)) %>%
+  group_by(indiv) %>%
+  summarise(mean.overall.engagement = mean(engagement),
+            engagement.wet = mean(engagement[season == "wet"]),
+            engagement.dry = mean(engagement[season == "dry"])) 
+
+all_cleaning_lh_consistent <- all_cleaning_lh_consistent %>%
+  mutate(engagement.wet   = replace_na(engagement.wet, 0),
+         engagement.dry   = replace_na(engagement.dry, 0),
+         high.low.cleaner = ifelse(mean.overall.engagement > median(mean.overall.engagement),
+                                 "high", "low"),
+         high.low.wet     = ifelse(engagement.wet > median(engagement.wet),
+                                 "high", "low"),
+         high.low.dry     = ifelse(engagement.dry > median(engagement.dry),
+                                 "high", "low"))
+         
+
+# merge in eggs
+season_egg_consistency <- all_cleaning_lh_consistent %>% 
+  left_join(consistent_engage_suppfeed, by = c("indiv"))
+
+# how many unique sessions (when excl eggs)?
+n_distinct(all_cleaning_lh$observation.id) # 93, 124 w/ eggs
+
+
+```
+
+## Model consistency
+```{r }
+# model cleaning_wet ~ cleaning_dry
+
+seasonal_cleaners <- glmmTMB(engagement.wet ~ engagement.dry * high.low.cleaner + (1 | indiv),
+                             family = ordbeta(link = "logit"),
+                             data = season_egg_consistency)
+summary(seasonal_cleaners)               
+
+# how do I see whether individuals are consistent within themselves across wet and dry seasons?
+
+# to view who the consistent cleaners are, use 
+
+# geom_text(hjust = -0.2, 
+#            size = 3) +
+
+summary(seasonal_cleaners)
+coef(seasonal_cleaners)
+
+summary(season_egg_consistency)
+```
+
+### Plots
+```{r }
+
+# demo("colors")
+
+# HIGH LOW CLEANERS ~ WEATHER BOX PLOTS
+# WET
+par(bty = "L", mar = c(4, 4, 1, 1) + 2.5)
+boxplot(engagement.wet ~ high.low.wet, data = season_egg_consistency,
+             xlab = "High or low cleaner", ylab = "Wet season cleaning engagement",
+             cex.lab = 1.4, col = c("turquoise3"))
+
+# DRY
+# HIGH LOW CLEANERS ~ WEATHER BOX PLOTS
+par(bty = "L", mar = c(4, 4, 1, 1) + 2.5)
+boxplot(engagement.dry ~ high.low.dry, data = season_egg_consistency,
+             xlab = "High or low cleaner", ylab = "Dry season cleaning engagement",
+             cex.lab = 1.4, col = c("gold"))
+
+
+####
+
+season_egg_consistency %>%
+  pivot_longer(cols = c(engagement.wet, engagement.dry),
+               names_to  = "season",
+               values_to = "engagement") %>%
+  mutate(season = case_when(
+          season == "engagement.wet" ~ "Wet",
+          season == "engagement.dry" ~ "Dry"), 
+         high.low = ifelse(season == "Wet", high.low.wet, high.low.dry)) %>%
+  ggplot(aes(x = high.low, y = engagement, fill = season)) +
+  geom_boxplot(alpha = 0.8) +
+  scale_fill_manual(values = c("Wet" = "turquoise3", "Dry" = "gold")) +
+  facet_wrap(~ season) +                     # one panel per season
+  labs(x = "Baseline cleaner", 
+       y = "Cleaning engagement",
+       fill = "Season") +
+  theme_classic() +
+  theme(axis.title    = element_text(size = 14),
+        strip.text    = element_text(size = 12),
+        legend.position = "none")             # legend redundant since facets label seasons
+
+
+###
+
+
+# plot consistency of cleaning in seasons ~ high/low
+ggplot(season_egg_consistency, aes(x = engagement.dry, y = engagement.wet, 
+                                       colour = high.low.cleaner)) +
+  geom_point(size = 3, colour = "#e9a418") + 
+  geom_smooth(method = "lm", colour = "grey30", linewidth = 0.8,
+              se = TRUE, fill = "grey80", alpha = 0.2) +
+  labs(x = "Dry season cleaning", y = "Wet season cleaning") +
+#  scale_color_manual(values = c("high" = "orange", "low" = "dodgerblue3")) +
+  theme_classic() +                          # closest to par(bty="L")
+  theme(axis.title = element_text(size = 14))
+
+
+# plot consistency of cleaning w/ eggs ~ high/low
+ggplot(season_egg_consistency, aes(x = engagement.noeggs, y = engagement.eggs, 
+                                       colour = high.low.cleaner.eggs)) +
+  geom_point( size = 3, colour = "#e9a418") +
+  geom_smooth(method = "lm", colour = "grey30", linewidth = 0.8,
+              se = TRUE, fill = "grey80", alpha = 0.2) +
+  labs(x = "No egg cleaning", y = "Egg cleaning") +
+ # scale_color_manual(values = c("high" = "orange", "low" = "dodgerblue3")) +
+  theme_classic() +                          # closest to par(bty="L")
+  theme(axis.title = element_text(size = 14))
+
+
+```
+
+### Egg ~ rain
+```{r}
+
+# are high egg cleaners regular high cleaners?
+high_egg_high_regular <- season_egg_consistency %>%
+  filter(!is.na(engagement.eggs)) %>%
+  select(indiv, mean.overall.engagement, mean.overall.engagement.eggs)
+
+cor.test(high_egg_high_regular$mean.overall.engagement, high_egg_high_regular$mean.overall.engagement.eggs)
+# sig pos correlation between short term and long term cleaning score
+
+cor.test(season_egg_consistency$engagement.wet, season_egg_consistency$engagement.dry)
+# sig pos correlation between your engagement in the dry and wet season 
+
+cor.test(season_egg_consistency$engagement.eggs, season_egg_consistency$engagement.noeggs)
+# sig pos correlation between your engagement when fed eggs and when not
+
+cor.test(season_egg_consistency$mean.overall.engagement, season_egg_consistency$engagement.eggs)
+# sig pos correlation between your baseline cleaning score and your engagement when you get eggs
+
+
+```
+
+### Predicted effects
+
+```{r}
+
+# predicted probability across observed range of 6-month rainfall
+pred_30d <- ggpredict(longterm_engagement_6mnth, terms = "precip_sum_30d_scale [all]")
+
+# back-transform x axis to real mm
+precip_30d_mean <- mean(all_cleaning_lh$precip_sum_30d, na.rm = TRUE)
+precip_30d_sd   <- sd(all_cleaning_lh$precip_sum_30d,   na.rm = TRUE)
+
+pred_30d$rainfall_mm <- pred_30d$x * precip_30d_sd + precip_30d_mean
+
+# predicted probability at min and max observed rainfall
+pred_30d %>% 
+  filter(rainfall_mm == min(rainfall_mm) | 
+         rainfall_mm == max(rainfall_mm))
+
+
+```
+
+
+## Who are they?
+```{r}
+
+# top 5 positive responders (clean LONGER when fed)
+top5cleaners <- season_egg_consistency %>%
+  select(indiv, engagement.eggs, mean.overall.engagement) %>%
+  arrange(desc(engagement.eggs))
+
+  head(top5cleaners)
+
+# bottom 5 responders (clean less)
+season_egg_consistency %>%
+  arrange(engagement.eggs) %>%
+    select(indiv, engagement.eggs, mean.overall.engagement)
+
 
 
 
 ```
 
 
-# And then, check 
+# Random effects of glmms
+```{r}
+library(ggeffects)
 
+# predicted probability across observed range of 6-month rainfall
+pred_6mnth <- ggpredict(longterm_engagement_6mnth, terms = "precip_sum_6mnth_scale [all]")
+
+# back-transform x axis to real mm
+precip_6mnth_mean <- mean(all_cleaning_lh$precip_sum_6mnth, na.rm = TRUE)
+precip_6mnth_sd   <- sd(all_cleaning_lh$precip_sum_6mnth,   na.rm = TRUE)
+
+pred_6mnth$rainfall_mm <- pred_6mnth$x * precip_6mnth_sd + precip_6mnth_mean
+
+# predicted probability at minimum observed rainfall
+pred_6mnth %>% 
+  filter(rainfall_mm == min(rainfall_mm) | 
+         rainfall_mm == max(rainfall_mm))
+# 9% probability of cleaning when precipitation is at 393.16 in past 6 months
+# 3% when 753mm
+
+### ------------------------------------------------------------- ###
+
+# predicted probability across observed range of 6-month rainfall
+pred_30d <- ggpredict(longterm_engagement_6mnth, terms = "precip_sum_30d_scale [all]")
+
+# back-transform x axis to real mm
+precip_30d_mean <- mean(all_cleaning_lh$precip_sum_30d, na.rm = TRUE)
+precip_30d_sd   <- sd(all_cleaning_lh$precip_sum_30d,   na.rm = TRUE)
+
+pred_30d$rainfall_mm <- pred_30d$x * precip_30d_sd + precip_30d_mean
+
+# predicted probability at min and max observed rainfall
+pred_30d %>% 
+  filter(rainfall_mm == min(rainfall_mm) | 
+         rainfall_mm == max(rainfall_mm))
+
+# 9% probability of cleaning when precipitation is 25.85mm in past 30 days
+# 4% when rain 127mm in past 30 days
+
+pred_30d_df <- as.data.frame(pred_30d)
+
+# then use as normal
+pred_30d_df %>%
+  mutate(rainfall_mm = x * precip_30d_sd + precip_30d_mean) %>%
+  filter(rainfall_mm == min(rainfall_mm) | rainfall_mm == max(rainfall_mm)) %>%
+  select(rainfall_mm, predicted, conf.low, conf.high) %>%
+  mutate(fold.difference = max(predicted) / min(predicted)) # how many times higher at driest vs wettest
+
+```
+
+## Between individual variation
+
+```{r}
+
+# get mean cleaning engagement
+# get range for indivs within wet season and dry season
+
+range(season_egg_consistency$engagement.wet)
+# 0 to 44% 
+
+range(season_egg_consistency$engagement.dry)
+# 0 to 100%
+
+range(season_egg_consistency$engagement.eggs, na.rm = TRUE)
+# 0 - 46%
+
+range(season_egg_consistency$engagement.noeggs, na.rm = TRUE)
+# 2 - 30% 
+
+
+
+
+```
+
+
+
+# Graphs like eggsperiment
+*Hold off on these until you have the full dataset! Cf section on "availability" above.*
+
+```{r graphs}
+# thanks Claude for editing the eggsperiment version of this graph
+# these graphs are for individual cleaning engagement response according to a) rainfall and b) temperature 
+
+# get random effects from the weather engagement model
+ranef_climate <- ranef(longterm_engagement_slopes)$cond$indiv %>%
+  rownames_to_column("indiv") %>%
+  rename(baseline_deviation = `(Intercept)`,
+         precip_slope_deviation = precip_sum_6mnth_scale)  
+
+# population-level intercept and slope
+pop_intercept    <- fixef(longterm_engagement_slopes)$cond["(Intercept)"]
+pop_precip_slope <- fixef(longterm_engagement_slopes)$cond["precip_sum_6mnth_scale"]
+
+# individual-specific values = population value + individual deviation
+random_effects_climate <- ranef_climate %>%
+  mutate(individual_precip_effect = pop_precip_slope + precip_slope_deviation,
+         baseline_cleaning        = pop_intercept + baseline_deviation,
+         baseline_group = ifelse(baseline_cleaning > median(baseline_cleaning),
+                                  "High baseline", "Low baseline"))
+
+# the plots
+
+# plot individual cleaning with rain
+ggplot(random_effects_climate, aes(x = reorder(indiv, individual_precip_effect),
+                                    y = individual_precip_effect,
+                                    fill = baseline_group)) +
+  geom_col() +
+  geom_hline(yintercept = 0, linetype = "dashed", colour = "red") +
+  geom_hline(yintercept = pop_precip_slope, linetype = "dashed", colour = "blue", alpha = 0.7) +
+  coord_flip() +
+  scale_fill_manual(values = c("High baseline" = "#E07B39", "Low baseline" = "#5B8DB8")) +
+  scale_y_continuous(labels = scales::number_format(accuracy = 0.01)) +
+  labs(title = "Individual Responses to 30-day Rainfall",
+       subtitle = "Red line = no effect | Blue line = population average",
+       x = "Individual",
+       y = "Effect of 30-day Rainfall on Cleaning Engagement (log-odds)",
+       fill = "Baseline cleaner") +
+  theme_minimal(base_size = 12) +
+  theme(panel.grid.major.y = element_blank(),
+        panel.grid.minor    = element_blank(),
+        axis.text.y         = element_text(size = 8))
+
+
+
+```
+
+# Eggs graph
+```{r}
+
+# plot intercept vs slope 
+ggplot(random_effects, aes(x = baseline_cleaning, y = egglevels_cleaning, 
+                           color = sex, label = indiv)) +
+  geom_point(size = 3) +
+  geom_text(hjust = -0.2, 
+            size = 3) +
+  geom_smooth(method = "lm", 
+              se = TRUE, 
+              color = "black") +
+  geom_hline(yintercept = 0, 
+             linetype = "dashed") +
+  geom_vline(xintercept = 0, 
+             linetype = "dashed") +
+  labs(title = "Correlation Between Baseline Cleaning and Cleaning in Response to Feeding",
+       subtitle = "Negative correlation: High baseline cleaning → negative fed response",
+       x = "Individual Baseline Cleaning Engagement (Random Intercept)",
+       y = "Individual Feeding Response (Random Slope)",
+       color = "Sex") +
+  scale_color_manual(values = c("F" = "deeppink2", "M" = "dodgerblue3")) +
+  theme(axis.title = element_text(size = 14)) 
+
+
+
+
+
+```
 

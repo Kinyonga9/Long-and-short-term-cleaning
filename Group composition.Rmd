@@ -128,7 +128,9 @@ start.end$birth.daten<-ifelse(is.na(start.end$birth.daten),0,start.end$birth.dat
 # Get group composition for dates of interest
 
 ## Obtain dates of interest
+
 ### Mean pack size dates
+
 ```{r select dates required}
 # for instance, here creating a list of dates of interest
 # dates for mean pack size
@@ -170,7 +172,8 @@ dates_list <- c(
   "01/06/2023",
   "01/01/2024",
   "01/01/2025",
-  "01/06/2025")
+  "01/06/2025",
+  "01/01/2026")
 
 # convert to date format
 dates_posix <- as.Date(dates_list, format = "%d/%m/%Y")
@@ -183,8 +186,7 @@ daten_vals  <- as.numeric(dates_posix) + 25569  # converts R date origin (1970) 
 unique(lh$pack)
 
 # packs
-packs <- c("1U", "1X", "1B", "1R", "44", "1W", "1V", "43", "",   "36", "40", "42", "41",
- "39", "38", "1T", "33", " 1R"," 38","37", "1S", " 33","7A", "1H", "19", "35",
+packs <- c("1U", "1X", "1B", "1R", "44", "1W", "1V", "43", "45", "36", "40", "42", "41", "39", "38", "1T", "33", " 1R"," 38","37", "1S", " 33","7A", "1H", "19", "35",
 "27", "1Q", "26", "34", "24", "32", "31", "7C", "28", "19A","30", "29", "25",
 "11", "2",  "7AB","7AA","4B", "17", "1HA","23", "21", "4E", "22", "20", "15A",
  "14A","15", "18", "1P", "14B","1O", "11C","11D","4D", "13", "16", "4C", "11A",
@@ -199,12 +201,52 @@ sample.dates <- data.frame(
   arrange(pack, daten) %>%                      # sort by pack then date
   mutate(sample.event = 1:n())                  # renumber sample events after expansion
 
+# convert to numeric date
+sample.dates <- sample.dates %>%
+    mutate(date = as.Date(daten, origin = "1899-12-30"),
+         month = month(date), 
+         year = year(date))
+
 ```
 
+### Egg dates
+```{r}
+
+# get the eggsperiment data file
+treatment <- read.csv("C:/Users/kinyonga/Desktop/Leela/Long and short-term cleaning/eggsperiment dates.csv", header = T, stringsAsFactors = F)
+names(treatment)<-tolower(names(treatment)) # make all lower case
+names(treatment)[names(treatment) == 'subject'] <- 'indiv' # renames columns from subject to indiv
+
+# list cleaning dates
+list_all_egg_dates <- treatment %>%
+  distinct(daten) %>%
+  filter(!is.na(daten))
+
+# add sample.event column (unique ID per row)
+list_all_egg_dates$sample.event <- 1:nrow(list_all_egg_dates)
+list_all_egg_dates$pack <- "1B"
+
+# remove duplicates (each indiv appears several times in these dates)
+sample.dates <- list_all_egg_dates[, c("sample.event", "daten", "pack")] %>%
+  distinct(daten, .keep_all = TRUE) %>%
+  mutate(sample.event = 1:n())  # renumber sample events
+
+# convert to numeric date
+sample.dates <- sample.dates %>%
+    mutate(date = as.Date(daten, origin = "1899-12-30"),
+         month = month(date), 
+         year = year(date))
+```
+
+
 ### All cleaning dates
-``` {r }
+```{r }
 
 # list_all_cleaning_dates - from All cleaning.Rmd
+list_all_cleaning_dates <- results_all_cleaning %>%
+  group_by(observation.id) %>%
+  distinct(daten) %>%
+ungroup()
 
 # add sample.event column (unique ID per row)
 list_all_cleaning_dates$sample.event <- 1:nrow(list_all_cleaning_dates)
@@ -217,17 +259,18 @@ sample.dates <- list_all_cleaning_dates[, c("sample.event", "daten", "pack")] %>
 
 # convert to numeric date
 sample.dates <- sample.dates %>%
-    mutate(date = as.Date(daten, origin = "1899-12-30"))
+    mutate(date = as.Date(daten, origin = "1899-12-30"),
+         month = month(date), 
+         year = year(date))
 
 # + 25569 converts from R's date numbering system to Excel's.
 # R counts since 1970-01-01
 # Excel counts since 1899-12-30
 
-
-
 ```
 
 ## Add month, year cols
+
 ```{r }
 start.end <- start.end %>%
   mutate(date = as.Date(start.daten, origin = "1899-12-30"), # add a date column
@@ -237,7 +280,6 @@ start.end <- start.end %>%
 ```
 
 ## Zombie mongooses
-
 ```{r restarts}
 
 # who is alive 
@@ -260,22 +302,30 @@ start.end$indiv[start.end$indiv == "BM1017"] <- "BM1021"
 # if an individual has more than 1 start date, I need to assign the 
 
 # assign approx end dates for now
-start.end$em.or.death[start.end$indiv == "BM999"] <- 44788 # midway of next & previous em/deaths in "missing" spreadsheet
-start.end$em.or.death[start.end$indiv == "BM998"] <- 44788 # midway of next & previous em/deaths in "missing" spreadsheet
-# start.end$em.or.death[start.end$indiv == "BF964"] <- 
-# start.end$em.or.death[start.end$indiv == "BM981"] <- 
-# start.end$em.or.death[start.end$indiv == "BF951"] <- 
-# start.end$em.or.death[start.end$indiv == "BF944"] <- 
-start.end$em.or.death[start.end$indiv == "BM1001"] <- 44749 # eviction on this date, which a sibling left during
-start.end$em.or.death[start.end$indiv == "BF1008"] <- 45153 # eviction on this date, which a sibling left during
+start.end$end.daten[start.end$indiv == "BM999"] <- 44788 # midway of next & previous em/deaths in "missing" spreadsheet - 15/08/2022
+start.end$end.daten[start.end$indiv == "BM998"] <- 44788 # midway of next & previous em/deaths in "missing" spreadsheet
+start.end$end.daten[start.end$indiv == "BM1001"] <- 44749 # eviction on this date, which a sibling left during - 07/07/2022
+start.end$end.daten[start.end$indiv == "BF1008"] <- 45153 # eviction on this date, which a sibling left during - 15/08/2022
 
+start.end$end.daten[start.end$indiv == "BF1037"] <- 45486 # evicted to 1U on this date, glitching in database - 13/07/2024
 
-start.end$em.or.death[start.end$indiv == "BF1037"] <- 45486 # evicted to 1U on this date, glitching in database
+# THESE ONES DO NOT HAVE A CLEAR END DATE, THIS NEEDS TO BE UPDATED
+# ASSIGNING THEM 01/01/2023 FOR NOW
+
+start.end$end.daten[start.end$indiv == "BF964"] <- 44927
+start.end$end.daten[start.end$indiv == "BM981"] <- 44927
+start.end$end.daten[start.end$indiv == "BF951"] <- 44927
+start.end$end.daten[start.end$indiv == "BF944"] <- 44927
+
+# broadly need to filter out indivs for whom daten > em.or.death
+# all_cleaning_lh <- all_cleaning_lh %>%
+#  filter(!em.or.death < daten)
+
+# but why are these staying in anyway??
 
 ```
 
 ## Get group comp
-
 ```{r group comp}
 
 # create group.comp
@@ -288,19 +338,19 @@ for (i in 1:nrow(sample.dates)) {
   alive <- start.end$indiv[
     start.end$pack == sample.dates$pack[i] &
       start.end$start.daten < sample.dates$daten[i] &
-      start.end$end.daten   >= sample.dates$daten[i]
-  ]
+      start.end$end.daten   >= sample.dates$daten[i]]
 
   # if any alive, add to group.comp
   if (length(alive) > 0) {
     temp <- data.frame(
       sample.event = sample.dates$sample.event[i],
       date         = sample.dates$date[i],
+      month        = sample.dates$month[i],
+      year         = sample.dates$year[i],
       daten        = sample.dates$daten[i],
       pack         = sample.dates$pack[i],
       indiv        = alive,
-      stringsAsFactors = FALSE
-    )
+      stringsAsFactors = FALSE)
 
     group.comp.all.packs <- rbind(group.comp.all.packs, temp)
   }
@@ -310,13 +360,12 @@ for (i in 1:nrow(sample.dates)) {
 
 ## Sex and age
 
-*To find group size, look at sample.dates object.* 
-*To see IDs of who's in the group, look at group.comp.*
+*To find group size, look at sample.dates object. To see IDs of who's in the group, look at group.comp.*
 
 ```{r sex and age}
 
 # match sex
-group.comp.all.packs$sex<-start.end$sex[match(group.comp.all.packs$indiv,start.end$indiv)]
+group.comp.all.packs$sex <- start.end$sex[match(group.comp.all.packs$indiv, start.end$indiv)]
 
 # match DOB and calculate age
 # make numeric
@@ -324,8 +373,8 @@ str(group.comp.all.packs)
 group.comp.all.packs$daten<-as.numeric(group.comp.all.packs$daten)
 
 # date of birth 
-group.comp.all.packs$dob<-start.end$birth.daten[match(group.comp.all.packs$indiv,start.end$indiv)]
-group.comp.all.packs$dob<-as.numeric(group.comp.all.packs$dob) # as numeric
+group.comp.all.packs$dob <- start.end$birth.daten[match(group.comp.all.packs$indiv, start.end$indiv)]
+group.comp.all.packs$dob <- as.numeric(group.comp.all.packs$dob) # as numeric
 
 # age
 group.comp.all.packs$age<-group.comp.all.packs$daten-group.comp.all.packs$dob
@@ -337,40 +386,44 @@ group.comp.all.packs$age_months <- group.comp.all.packs$age / 30
 group.comp.all.packs <- group.comp.all.packs %>% 
   mutate(age_category = case_when(
          age >= 0 & age <= 29 ~ "in.den",
-         age >= 30 & age <= 90 ~ "pup",
-         age > 90 & age <= 180 ~ "juv",
+         age >= 30 & age <= 90 ~ "pup", 
+         age > 90  & age <= 180 ~ "juv", 
          age > 180 & age <= 365 ~ "subadult",
          age > 365 ~ "adult"))
 
-
 ## match death/em
-group.comp.all.packs$em.or.death<-start.end$end.daten[match(group.comp.all.packs$indiv,start.end$indiv)]
+group.comp.all.packs$em.or.death <- start.end$end.daten[match(group.comp.all.packs$indiv, start.end$indiv)]
 
+# get number of individuals in the group at the sample date (group size = individuals >6 months)
+for(i in 1:length(sample.dates$sample.event)) {
+                  sample.dates$group.size[i] <- length(group.comp.all.packs$indiv[which(
+                    group.comp.all.packs$sample.event == sample.dates$sample.event [i] # creates list of indivs from group.comp for the sample events
+                             & group.comp.all.packs$age>(365/2))])}
 
-#### ----------------------------------------------- ####
-## WHAT ABOUT RESTARTS???
-#### ----------------------------------------------- ####
-
-
-
-
-
-# get the number of individuals in the group at the sample date (group size = individuals >6m)
-for(i in 1:length(sample.dates$sample.event)){
-  sample.dates$group.size[i]<-length(group.comp.all.packs$indiv # creates a new column (called group.size) within the sample.dates data set, which is comprised of all those listed as indivs in group.comp.all.packs
-                      [which(group.comp.all.packs$sample.event==sample.dates$sample.event[i] # does the above for the sample events
-                             & group.comp.all.packs$age>(365/2))]) # this is all individuals > 6 months old, ie 365 / 2
-}
-
-# final check to remove any duplicate occurrences of indivs on same date
-group.comp.all.packs <- group.comp.all.packs %>% distinct(indiv, daten, age, sex, .keep_all = TRUE)
-
-# confirm?
-group.comp.all.packs %>% count(indiv, daten) %>% filter(n > 1)
+# remove any duplicates of indivs on same date
+group.comp.all.packs <- group.comp.all.packs %>% 
+  distinct(indiv, daten, age, sex, 
+           .keep_all = TRUE)
 
 ```
 
-## Add pack size
+## Pups present
+
+```{r pups on}
+
+# Proportion of obs where 3 or 8 week olds are present | proportion where they engage | number of adults present
+
+# create a column which says yes/no were there pups around < 12 weeks (90 days) in the pack
+group.comp.all.packs <- group.comp.all.packs %>%
+  group_by(date, pack) %>% # group by date and pack so that I'm checking within each pack on each date for presence of pups, rather than whether ANY pack has pups
+  # use ifelse for yes/no, rather than case_when
+  mutate(pups.present = ifelse(any(age >= 30 & age <= 90, na.rm = TRUE), "yes", "no"),
+         pup.3weeks.present = ifelse(any(age >= 18 & age <= 24, na.rm = TRUE), "yes", "no")) %>% # including any() means this looks at whole pack, rather than checking against each indiv's age
+  # need to use & rather than comma, which does 'or' (and thus would be always true basically)
+  ungroup()
+```
+
+## Pack size
 
 ```{r pack size}
 
@@ -380,17 +433,16 @@ group.comp.all.packs %>% count(indiv, daten) %>% filter(n > 1)
   mutate(pack.size = n()) %>%  # n() counts the number of rows in the group
   ungroup() # need to ungroup!!
 
-
 # pack size for adults (> 6 months)
 group.comp.all.packs <- group.comp.all.packs %>%
   group_by(date, pack) %>%
-  mutate(pack.size.adults = sum(age >= 182.5, na.rm = TRUE)) %>%
+  mutate(pack.size.adults = sum(age >= 90, na.rm = TRUE)) %>%
   ungroup()
 
-
-```
+``` 
 
 ## Separate 1B
+
 ```{r subset to 1B}
 
 group.comp <- group.comp.all.packs[group.comp.all.packs$pack=="1B",]
@@ -400,6 +452,7 @@ group.comp <- group.comp.all.packs[group.comp.all.packs$pack=="1B",]
 ```
 
 # Group metrics
+
 ```{r}
 # mean pack size for all groups, measured in Jan and June each year 2005-2025
 # and range and SE
@@ -475,61 +528,119 @@ group.comp.all.packs %>%
 ```
 
 # Nat hist data
-## Pups present
+
+## Pups on
+
 ```{r pups on}
 
-# Proportion of obs where 3 or 8 week olds are present | proportion where they engage | number of adults present
+# count number obs where pups present
+n_distinct(all_cleaning_lh$observation.id[all_cleaning_lh$pups.present == "yes"], ) # 116
 
-# create a column which says yes/no were there pups around < 12 weeks (90 days) in the pack
-group.comp <- group.comp %>%
-  group_by(date, pack) %>% # group by date and pack so that I'm checking within each pack on each date for presence of pups, rather than whether ANY pack has pups
-  # use ifelse for yes/no, rather than case_when
-  mutate(pups.present = ifelse(any(age >= 30 & age <= 90, na.rm = TRUE), "yes", "no"),
-         pup.3weeks.present = ifelse(any(age >= 18 & age <= 24, na.rm = TRUE), "yes", "no")) %>% # including any() means this looks at whole pack, rather than checking against each indiv's age
-  # need to use & rather than comma, which does 'or' (and thus would be always true basically)
-  ungroup()
+set.seed(123)
+# get 50 random observations
+random_pup_obs <- all_cleaning_lh %>%
+  filter(pups.present == "yes") %>%
+  distinct(observation.id) %>%
+  slice_sample(n = 50) %>%
+  pull(observation.id)
 
-# the above is then joined to cleaning_longterm
+# then look within for pups.on.binary = yes 
+all_cleaning_lh %>%
+  filter(observation.id %in% random_pup_obs) %>% # filter for obs which were selected in random_pups_obs
+  summarise(total.sessions             = n_distinct(observation.id), 
+            sessions.with.pups.on      = n_distinct(observation.id[pups.on.binary == "yes"]),
+            prop.sessions.with.pups.on = sessions.with.pups.on / total.sessions)
 
-# total pups in group and total pups on 
-pups_cleaning <- longterm_merge %>% 
+# out of 50 sessions with pups present, pups engaged in 12 sessions, i.e. 24%
+
+```
+
+## Others when pups on
+
+```{r range indivs on }
+
+# how many individuals overlap with each indiv.first per bout per obs
+all_cleaning_overlap_bout <- all_cleaning_overlap_bout %>%
+  filter(overlap.bout.binary == 1) %>%         # only overlapping pairs
+  group_by(observation.id, indiv.a) %>%
+  mutate(n.simultaneous = n_distinct(indiv.b), # how many b indivs overlap with a for that bout?
+         .groups = "drop") 
+
+n_distinct(all_cleaning_overlap_bout$observation.id
+           [all_cleaning_overlap_bout$pups.on.binary.a == "yes" | 
+            all_cleaning_overlap_bout$pups.on.binary.b == "yes"], ) # 23
+
+set.seed(222)
+# get 20 random observations (there are 23 total)
+random_overlap_obs <- all_cleaning_overlap_bout %>%
+  filter(pups.on.binary.a == "yes" | pups.on.binary.b == "yes") %>% # filter by, a pup on
+  distinct(observation.id) %>%
+  slice_sample(n = 20) %>%
+  pull(observation.id)
+
+# for those 20 random obs where pups also engage
+# look within for range of individuals on 
+all_cleaning_overlap_bout %>%
+  filter(observation.id %in% random_overlap_obs) %>%
   group_by(observation.id) %>%
-  mutate(total.pups.on = sum(age_category=="pup" & indiv.dur.per.session >0.01, na.rm = TRUE),
-         total.pups.present = sum(pups.present == "yes", na.rm = TRUE),
-         pups.on.binary = ifelse(any(total.pups.on > 0), "yes", "no")) %>%
-           ungroup()
+  summarise(min.simultaneous = min(n.simultaneous, na.rm = TRUE),
+            max.simultaneous = max(n.simultaneous, na.rm = TRUE),
+        .groups = "drop") # 1-18
 
-# count number obs where pups present and on
-n_distinct(pups_cleaning$observation.id[pups_cleaning$pups.on.binary == "yes"], ) # 6 obs with pups on
-n_distinct(pups_cleaning$observation.id[pups_cleaning$pups.present == "yes"], ) # 38 obs with pups present
-# 6 / 38 = 0.157
+mean(all_cleaning_overlap_bout$n.simultaneous
+     [all_cleaning_overlap_bout$pups.on.binary.a == "yes" | 
+      all_cleaning_overlap_bout$pups.on.binary.b == "yes"], ) # mean 8 on same time as a pup
 
 ```
 
 ## Initiators
+
 ```{r initiator}
 
 # get who initiates a session, to answer if ever a pup
-pups_initiator <- pups_cleaning %>%
+pups_initiator <- all_cleaning_lh %>%
   group_by(observation.id) %>% # group by obs ID first
-  filter(min(on.timecode, na.rm = TRUE) > 0.01) %>% # then filter to only obs where we have the start
+  filter(min(on.timecode, na.rm = TRUE) > 1) %>% # then filter to only obs where we have the start
   mutate(min.timecode = min(on.timecode, na.rm = TRUE), # create column for min timecode
          role = case_when(
            on.timecode == min.timecode ~ "initiator",
            on.timecode != min.timecode ~ "subsequent")) %>%
     ungroup()
 
-# count rows where role = initiator and age_category = pup
-# first get total obs
-n_distinct(pups_initiator$observation.id) # 25 observations
-sum(pups_initiator$role == "initiator" & pups_initiator$age_category == "pup", na.rm = TRUE) # 0 pups
-  
+# get 20 random observations where pups are present
+set.seed(111)
+random_initiate_obs <- pups_initiator %>%
+  filter(pups.present == "yes") %>%
+  distinct(observation.id) %>%
+  slice_sample(n = 20) %>%
+  pull(observation.id)
+
+# number of times pups initiate
+pups_initiator %>%
+  filter(observation.id %in% random_initiate_obs) %>% # filter for obs which were selected in random_pups_obs
+  summarise(total.sessions = n_distinct(observation.id), 
+            pup.initiator  = n_distinct(observation.id[role == "initiator" & age_category == "pup"]),
+            prop.pup.initiate = pup.initiator / total.sessions)
+# out of 50 sessions, initiate once (2% of time)
+
+# see who initiated, age, and how many times
+pups_initiator %>%
+  filter(role == "initiator", age_category == "pup") %>%
+  group_by(indiv, date, age, age_category, observation.id) %>%
+  summarise(n.initiations = n(), 
+            .groups = "drop") 
+
+# BF1151 on 00436.mp4 - not initiator, other mongooses on; this video is a follow-on of an in-progress observation
+# BF1149 on 00036 (2).MTS.mp4 - not initiator, on with other mongoose with same time code
+
+
 # get table for all age categories
-table(pups_initiator$age_category[pups_initiator$role == "initiator"]) # adults 17, subadults 8
+table(pups_initiator$age_category[pups_initiator$role == "initiator"]) 
 
 ```
 
 # Pups and litters per month
+
 ```{r pups and litters per pack}
 
 # use start.end as this has all packs and BORN codes
@@ -669,7 +780,9 @@ litters_by_month_1B <- start.end.born2 %>%
 ```
 
 ## Visualising
+
 ### Plots: all except 1B
+
 ```{r }
 
 # this is looking at investment according to the month 
@@ -694,6 +807,7 @@ ggplot(litters_by_month, aes(x = month.name, y = mean.pups.per.litter)) +
 ```
 
 ### Plots: 1B
+
 ```{r }
 
 
@@ -726,6 +840,7 @@ start.end.born2 %>%
 ```
 
 ### Plots: rainfall trendline
+
 ```{r rainfall trend }
 
 par(mfrow = c(2, 2))
@@ -854,9 +969,10 @@ dev.off()
 ```
 
 # Get mean weight for last 30 days
-*note: there are some erroneous weight measurements, e.g. extra 0s...*
-*note that the weights do not always change - sometimes because there's
-only one weight in the last 30 days, and NaNs if no weight recorded*
+
+*Note: there are some erroneous weight measurements, e.g. extra 0s...*
+
+*Note that the weights do not always change - e.g. only one weight in the last 30 days, and NaNs if no weight recorded.*
 
 ```{r weights}
 
@@ -867,20 +983,6 @@ names(weights.1B)<-tolower(names(weights.1B))
 
 weights.1B$daten <- as.numeric(weights.1B$daten)
 group.comp$daten <- as.numeric(group.comp$daten)
-
-# group.comp is  made of all the indivs alive on the sample.dates
-for (i in 1:length(group.comp$indiv))
-  { 
-  group.comp$mean.weight[i]<-mean(weights.1B$weight[which(weights.1B$indiv==group.comp$indiv[i] # for each individual in group comp, gets mean weight matches indivs in WEIGHTS with those in GROUP.COMP
-                                  & weights.1B$daten<=group.comp$daten[i] # ditto but then filters for date of interest and before
-                                  & weights.1B$daten>group.comp$daten[i]-30)]) # for 30 days before date of interest, using info in the weights dataset and sending to the relevant date in group.comp, which in turn uses the dates in sample.dates
-}
-
-```
-
-# Habituation weight data
-
-```{r assign boldness score}
 
 # misnamed indivs
 weights.1B$indiv[weights.1B$indiv == "BM1066"] <- "BF1066" 
@@ -894,8 +996,24 @@ weights.1B$indiv[weights.1B$indiv == "BM1020"] <- "BF1020"
 weights.1B$indiv[weights.1B$indiv == "BM1019"] <- "BM1022"
 weights.1B$indiv[weights.1B$indiv == "BM1017"] <- "BM1021"
 
+# group.comp is  made of all the indivs alive on the sample.dates
+for (i in 1:length(group.comp$indiv)){ 
+  group.comp$mean.weight [i] <- mean(weights.1B$weight[which(weights.1B$indiv == group.comp$indiv[i] 
+                        # for each individual in group comp, gets mean weight matches indivs in WEIGHTS with those in GROUP.COMP
+                                  & weights.1B$daten<=group.comp$daten[i] 
+                        # ditto but then filters for date of interest and before
+                                  & weights.1B$daten>group.comp$daten[i]-30)]) 
+  # for 30 days before date of interest, using info in the weights dataset and sending to the relevant date in group.comp, which in turn uses the dates in sample.dates
+}
+
+```
+
+# Habituation weight data
+
+```{r assign boldness score}
+
 # to remove specific individual:
-weights.1B <- weights.1B[weights.1B$indiv != "BM999", ] # has no end date
+# weights.1B <- weights.1B[weights.1B$indiv != "BM999", ] # has no end date
 
 # some indivs have more weights listed than weighing opps (ie dates)
 # some may have been weighed twice on one day by mistake
@@ -922,9 +1040,10 @@ print(weigh.events[is.na(weigh.events$start.dates), c("indiv", "start.dates", "e
 # make a list of the unique dates from original weight data
 unique.weigh.dates <- sort(unique(weights.1B$daten)) 
 
-for (i in 1:nrow(weigh.events)) {
-  weigh.events$total.opportunities[i] <- length(unique.weigh.dates[unique.weigh.dates >= weigh.events$start.dates[i] &
-                                                                     unique.weigh.dates <= weigh.events$end.dates[i]])
+for (i in 1: nrow(weigh.events))  {
+  weigh.events$total.opportunities[i] <- length(
+                          unique.weigh.dates[unique.weigh.dates >= weigh.events$start.dates[i] &
+                                             unique.weigh.dates <= weigh.events$end.dates[i]])
 }
 
 # get rid of NAs
@@ -935,18 +1054,21 @@ weigh.events$prop.weighed <- weigh.events$total.weigh.events / weigh.events$tota
 
 # we don't want anyone who is above 1 or below 0
 # ie weighed more often than possible or less than possible
-print(weigh.events$prop.weighed > 1)
-print(weigh.events$prop.weighed < 0)
+weigh.events %>%
+  filter(prop.weighed > 1) # BF1161 is infinite for prop.weighed
+
+weigh.events %>%
+  filter(prop.weighed < 0) # none
 
 # view which indivs are the issues
-weigh.events$indiv[weigh.events$prop.weighed > 1] # here it's BM1068
+weigh.events$indiv[weigh.events$prop.weighed > 1] # originally was BM1068
 weigh.events$indiv[weigh.events$prop.weighed < 0]
 
 # diagnose the issue
 print(weigh.events[weigh.events$prop.weighed > 1, c("indiv", "total.weigh.events", "total.opportunities", "start.dates", "end.dates")])
 # BM1068 died Aug 2025 but weight data has somehow incorrectly been recorded for it since
 
-# trim weight opportunities to end at death date
+# force weight opportunities to end at death date
 weights.unique <- weights.unique %>%
   filter(!(indiv == "BM1068" & daten > 45881))
 
@@ -1062,8 +1184,9 @@ bs.events$end.dates<-start.end$end.daten[match(bs.events$bs,start.end$indiv)] # 
 unique.bs.dates <- sort(unique(babysit$daten)) # makes a list of the unique dates from original weight data
 
 for (i in 1:nrow(bs.events)) {
-  bs.events$total.opportunities[i] <- length(unique.bs.dates[unique.bs.dates >= bs.events$start.dates[i] &
-                                                            unique.bs.dates <= bs.events$end.dates[i]])}
+  bs.events$total.opportunities[i] <- length(unique.bs.dates[
+                                      unique.bs.dates >= bs.events$start.dates[i] &
+                                      unique.bs.dates <= bs.events$end.dates[i]])}
 
 bs.events_clean <- na.omit(bs.events[, c("start.dates", "end.dates", "bs", "total.bs.events" )])
 
@@ -1254,7 +1377,7 @@ group.comp$helping.litters <- (group.comp$prop.esc.help + group.comp$prop.bs.hel
 ```{r grooming score}
 
 # load grooming data
-groom <- read.csv("Mongooses/data files 2025/grooming data all dates.csv", header = TRUE, stringsAsFactors = FALSE)
+groom <- read.csv("C:/Users/kinyonga/Desktop/All Mongoose Files/Social networks and grooming/Intrasp grooming data/grooming data all dates.csv", header = TRUE, stringsAsFactors = FALSE)
 
 # add start, end and age to original dataset
 groom$start.dates <- start.end$birth.daten[match(groom$indiv, start.end$indiv)]
@@ -1262,13 +1385,12 @@ groom$end.dates <- start.end$end.daten[match(groom$indiv, start.end$indiv)]
 groom$age <- groom$daten - groom$start.dates
 groom$sex <- group.comp$sex[match(groom$indiv, group.comp$indiv)]
 
-# now need to see how many of the unique dates occur within an individual's life
-
-unique.esc.dates <- sort(unique(escort$daten)) # makes a list of the unique dates from original esc data
-
-for (i in 1:nrow(esc.events)) {
-  esc.events$total.opportunities[i] <- length(unique.dates[unique.esc.dates >= esc.events$start.dates[i] &
-                                                             unique.esc.dates <= esc.events$end.dates[i]])
+# now need to see how many of the unique grooming dates occur within an individual's life
+unique.groom.dates <- sort(unique(groom$daten)) # makes a list of the unique dates from original esc data
+for (i in 1:nrow(groom)) {
+                  groom$total.opportunities[i] <- length(
+                    unique.groom.dates[unique.groom.dates >= groom$start.dates[i] &
+                                 unique.groom.dates <= groom$end.dates[i]])
 }
 
 # filter to only scans where individual was present
@@ -1304,9 +1426,9 @@ groom.events$prop.groomed[groom.events$prop.groomed < 0]
 
 # add to group.comp
 group.comp$groom.score <- groom.events$prop.groomed[match(group.comp$indiv, groom.events$indiv)]
+
 group.comp$total.grooming.events <- groom.events$total.grooming.events[match(group.comp$indiv, groom.events$indiv)]
+
 group.comp$total.groom.opps <- groom.events$total.opportunities[match(group.comp$indiv, groom.events$indiv)]
 
 ```
-
-

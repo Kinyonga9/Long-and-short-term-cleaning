@@ -125,12 +125,35 @@ start.end$birth.daten<-ifelse(is.na(start.end$birth.daten),0,start.end$birth.dat
 
 ```
 
-# Get group composition for dates of interest
+# Obtain dates of interest
+## Weighing dates
+```{r}
 
-## Obtain dates of interest
+weight_dates <- weights.1B %>%
+  distinct(daten)
 
-### Mean pack size dates
+# add sample.event column (unique ID per row)
+weight_dates$sample.event <- 1:nrow(weight_dates)
+weight_dates$pack <- "1B"
 
+# remove duplicates (each indiv appears several times in these dates)
+sample.dates <- weight_dates[, c("sample.event", "daten", "pack")] %>%
+  distinct(daten, .keep_all = TRUE) %>%
+  mutate(sample.event = 1:n())  # renumber sample events
+
+# convert to numeric date
+sample.dates <- sample.dates %>%
+    mutate(date = as.Date(daten, origin = "1899-12-30"),
+         month = month(date), 
+         year = year(date))
+
+# + 25569 converts from R's date numbering system to Excel's.
+# R counts since 1970-01-01
+# Excel counts since 1899-12-30
+
+```
+
+## Mean pack size dates
 ```{r select dates required}
 # for instance, here creating a list of dates of interest
 # dates for mean pack size
@@ -209,7 +232,7 @@ sample.dates <- sample.dates %>%
 
 ```
 
-### Egg dates
+## Egg dates
 ```{r}
 
 # get the eggsperiment data file
@@ -239,7 +262,7 @@ sample.dates <- sample.dates %>%
 ```
 
 
-### All cleaning dates
+## All cleaning dates
 ```{r }
 
 # list_all_cleaning_dates - from All cleaning.Rmd
@@ -269,8 +292,8 @@ sample.dates <- sample.dates %>%
 
 ```
 
+# Fix stuff
 ## Add month, year cols
-
 ```{r }
 start.end <- start.end %>%
   mutate(date = as.Date(start.daten, origin = "1899-12-30"), # add a date column
@@ -292,6 +315,10 @@ start.end %>%
 start.end$indiv[start.end$indiv == "BM1019"] <- "BM1022"
 start.end$indiv[start.end$indiv == "BM1017"] <- "BM1021"
 
+# evicted to join 1U
+start.end$end.daten[start.end$indiv == "BM1022"] <- 45486
+start.end$end.daten[start.end$indiv == "BM1021"] <- 45486
+
 # check how many times this indivs appear in specific columns
 # start.end %>% filter(indiv %in% c("BM1022", "BM1021")) %>%
 #  select(indiv, pack, start.daten, start.code, birth.daten, end.daten, end.code)
@@ -311,11 +338,25 @@ start.end$end.daten[start.end$indiv == "BF1037"] <- 45486 # evicted to 1U on thi
 
 # THESE ONES DO NOT HAVE A CLEAR END DATE, THIS NEEDS TO BE UPDATED
 # ASSIGNING THEM 01/01/2023 FOR NOW
-
 start.end$end.daten[start.end$indiv == "BF964"] <- 44927
 start.end$end.daten[start.end$indiv == "BM981"] <- 44927
 start.end$end.daten[start.end$indiv == "BF951"] <- 44927
 start.end$end.daten[start.end$indiv == "BF944"] <- 44927
+
+# UNSURE WHEN THESE DISAPPEARED EITHER... 
+# gone before eggs but not with other littermates
+# assigning 30/12/2024 as random end date
+start.end$end.daten[start.end$indiv == "BM1110"] <- 45657
+start.end$end.daten[start.end$indiv == "BM1114"] <- 45657
+start.end$end.daten[start.end$indiv == "BM1115"] <- 45657
+start.end$end.daten[start.end$indiv == "BM1117"] <- 45657
+start.end$end.daten[start.end$indiv == "BM1119"] <- 45657
+start.end$end.daten[start.end$indiv == "BF1121"] <- 45657
+
+# not sure when disappeared, but not in photo of checksheet on 02/09/2023
+# so disappeared before other littermates were evicted
+start.end$end.daten[start.end$indiv == "BF1039"] <- 45171
+start.end$end.daten[start.end$indiv == "BM1040"] <- 45171
 
 # broadly need to filter out indivs for whom daten > em.or.death
 # all_cleaning_lh <- all_cleaning_lh %>%
@@ -325,7 +366,7 @@ start.end$end.daten[start.end$indiv == "BF944"] <- 44927
 
 ```
 
-## Get group comp
+# Get group comp
 ```{r group comp}
 
 # create group.comp
@@ -359,7 +400,6 @@ for (i in 1:nrow(sample.dates)) {
 ```
 
 ## Sex and age
-
 *To find group size, look at sample.dates object. To see IDs of who's in the group, look at group.comp.*
 
 ```{r sex and age}
@@ -375,6 +415,9 @@ group.comp.all.packs$daten<-as.numeric(group.comp.all.packs$daten)
 # date of birth 
 group.comp.all.packs$dob <- start.end$birth.daten[match(group.comp.all.packs$indiv, start.end$indiv)]
 group.comp.all.packs$dob <- as.numeric(group.comp.all.packs$dob) # as numeric
+
+# litter
+group.comp.all.packs$litter.code <- start.end$litter[match(group.comp.all.packs$indiv, start.end$indiv)]
 
 # age
 group.comp.all.packs$age<-group.comp.all.packs$daten-group.comp.all.packs$dob
@@ -409,7 +452,7 @@ group.comp.all.packs <- group.comp.all.packs %>%
 
 ## Pups present
 
-```{r pups on}
+```{r pups present}
 
 # Proportion of obs where 3 or 8 week olds are present | proportion where they engage | number of adults present
 
@@ -421,6 +464,7 @@ group.comp.all.packs <- group.comp.all.packs %>%
          pup.3weeks.present = ifelse(any(age >= 18 & age <= 24, na.rm = TRUE), "yes", "no")) %>% # including any() means this looks at whole pack, rather than checking against each indiv's age
   # need to use & rather than comma, which does 'or' (and thus would be always true basically)
   ungroup()
+
 ```
 
 ## Pack size
@@ -1049,6 +1093,7 @@ for (i in 1: nrow(weigh.events))  {
 # get rid of NAs
 # weigh.events.clean <- na.omit(weigh.events[, c("start.dates", "end.dates", "indiv", "total.weigh.events")])
 
+
 # create a column to show proportion of weighing events each individual had
 weigh.events$prop.weighed <- weigh.events$total.weigh.events / weigh.events$total.opportunities
 
@@ -1077,6 +1122,7 @@ weights.unique <- weights.unique %>%
 
 # merge in columns
 group.comp$prop.weighed<-weigh.events$prop.weighed[match(group.comp$indiv, weigh.events$indiv)]
+
 group.comp$weigh.successes<-weigh.events$total.weigh.events[match(group.comp$indiv, weigh.events$indiv)]
 group.comp$weigh.opps<-weigh.events$total.opportunities[match(group.comp$indiv, weigh.events$indiv)]
 group.comp$weigh.fails <- group.comp$weigh.opps - group.comp$weigh.successes
@@ -1099,14 +1145,14 @@ one.year <- 365
 # already added start and end dates to weigh.events above
 # then create a 6-month cap: earliest of birth + 182 days, or actual end date if earlier
 weigh.events$end.dates.earlylife <- pmin(weigh.events$start.dates + six.months, 
-                                  weigh.events$end.dates, 
-                                  na.rm = TRUE)
+                                        weigh.events$end.dates, 
+                                        na.rm = TRUE)
 
 # for one year
 weigh.events$end.dates.earlylife1yr <- pmin(weigh.events$start.dates + one.year, 
-                                         weigh.events$end.dates, 
-                                         na.rm = TRUE)
-
+                                            weigh.events$end.dates, 
+                                            na.rm = TRUE)
+  
 # count successes within first 6 months only
 for (i in 1:nrow(weigh.events)) {
   weigh.events$total.weigh.events.earlylife[i] <- sum(
@@ -1146,14 +1192,20 @@ weigh.events$prop.weighed.earlylife1yr <- weigh.events$total.weigh.events.earlyl
 
 # match according to indiv to put in group.comp
 group.comp$prop.weighed.earlylife     <- weigh.events$prop.weighed.earlylife[match(group.comp$indiv, weigh.events$indiv)]
+
 group.comp$weigh.successes.earlylife  <- weigh.events$total.weigh.events.earlylife[match(group.comp$indiv, weigh.events$indiv)]
+
 group.comp$weigh.opps.earlylife       <- weigh.events$total.opportunities.earlylife[match(group.comp$indiv, weigh.events$indiv)]
+
 group.comp$weigh.fails.earlylife      <- group.comp$weigh.opps.earlylife - group.comp$weigh.successes.earlylife
 
 # for first year 
 group.comp$prop.weighed.earlylife1yr     <- weigh.events$prop.weighed.earlylife1yr[match(group.comp$indiv, weigh.events$indiv)]
+
 group.comp$weigh.successes.earlylife1yr  <- weigh.events$total.weigh.events.earlylife1yr[match(group.comp$indiv, weigh.events$indiv)]
+
 group.comp$weigh.opps.earlylife1yr       <- weigh.events$total.opportunities.earlylife1yr[match(group.comp$indiv, weigh.events$indiv)]
+
 group.comp$weigh.fails.earlylife1yr      <- group.comp$weigh.opps.earlylife1yr - group.comp$weigh.successes.earlylife1yr
 
 ```
@@ -1251,8 +1303,7 @@ group.comp$bs.opps.litters<-bslitters$total.opps[match(group.comp$indiv,bslitter
 
 # Escorting score
 
-This looks at escorting in individuals \> 12 months, cf Sanderson et al
-2015.
+*This looks at escorting in individuals > 12 months, cf Sanderson et al 2015.*
 
 ## Escorting across all date opportunities
 
@@ -1322,11 +1373,11 @@ escortlitters$end.date<-start.end$end.daten[match(escortlitters$indiv, start.end
 
 # total opportunities = total number of litters
 for (i in 1:nrow(escortlitters)) {
-  if (is.na(escortlitters$start.date[i]) | is.na(escortlitters$end.date[i])) { # is.na checks for NAs
+  if (is.na(escortlitters$start.date[i]) | is.na(escortlitters$end.date[i])) { # check for NAs
     escortlitters$total.opps[i] <- NA # this NA can also be changed to 0 if I don't want NAs
   } else {
-    escortlitters$total.opps[i] <- length(litter.dates$litter[
-      litter.dates$daten >= (escortlitters$start.date[i] + 365) & # this filters to indivs 9 months old
+    escortlitters$total.opps[i] <- length(litter.dates$litter[ # opps = all litters
+      litter.dates$daten >= (escortlitters$start.date[i] + 365) & # within an indiv's life past 1 year old
         litter.dates$daten <= escortlitters$end.date[i]])
   }
 } # had to add in the NA protection (thanks chatgpt...) because it was resulting in an error message
@@ -1349,8 +1400,18 @@ group.comp$esc.opps.litters<-escortlitters$total.opps[match(group.comp$indiv,esc
 
 ```
 
-# Combined helping score
+## Did you escort on this date?
 
+```{r}
+
+# for every indiv in escort litters
+# 
+
+
+```
+
+
+# Combined helping score
 ```{r helping score}
 
 ## assign 0 if NA opportunities
@@ -1368,6 +1429,7 @@ group.comp$prop.bs.help.dates[is.na(group.comp$prop.bs.help.dates)] <- 0
 
 # combines escorting score and babysitting score to get mean helping 
 group.comp$helping <- (group.comp$prop.esc.help.dates + group.comp$prop.bs.help.dates) / 2 # helped on given days
+
 group.comp$helping.litters <- (group.comp$prop.esc.help + group.comp$prop.bs.help.litters) / 2 # helped for given litters
 
 ```
@@ -1432,3 +1494,55 @@ group.comp$total.grooming.events <- groom.events$total.grooming.events[match(gro
 group.comp$total.groom.opps <- groom.events$total.opportunities[match(group.comp$indiv, groom.events$indiv)]
 
 ```
+
+# Bold and groom rankings
+
+```{r}
+
+group.comp <- group.comp %>%
+  mutate(boldness.rank = ifelse(prop.weighed > median(prop.weighed, na.rm = TRUE),
+                                 "high", "low"),
+         groom.rank = ifelse(groom.score > median(groom.score, na.rm = TRUE),
+                                 "high", "low"))
+
+```
+
+# Pup-escort relationship
+```{r}
+
+# join escort column
+group.comp <- group.comp %>%
+  left_join(escort %>% select(pup, escort, daten, strength, confidence), 
+            by = c("indiv" = "pup", "daten" = "daten"))
+
+# join escortee column AND its litter
+group.comp <- group.comp %>%
+  left_join(escort %>% select(pup, litter, escort, daten), 
+            by = c("indiv" = "escort", "daten" = "daten"),
+            suffix = c("", ".escorted"))
+
+# ok but now we need to assign "escort" for a specific date
+# based on whether or not you escorted an individual in a litter that ON THE SAME DATE has pups
+# so we need, on this date, does any indiv in litter.escorted also have age_category = pup
+# because that automatically selects I-escorted-a-little + other occasions pups were present
+
+# so need a col for litter.escorted.has.pups = 1 or O
+group.comp <- group.comp %>%
+  group_by(litter.escorted, daten) %>% # does a given litter on a given day
+  mutate(litter.escorted.has.pups = ifelse(pups.present == "yes", 1, 0)) %>% # have pups
+  ungroup()
+
+# create escorting status for a given DATE
+group.comp <- group.comp %>%
+ mutate(escorting.status = case_when(
+   age <= 90 ~ "escortee", # all pups get escorted before the age of 3 months
+   !is.na(litter.escorted) & litter.escorted.has.pups == "1" ~ "escort"))
+
+test <- group.comp %>%
+  select(indiv, daten, litter.code, escort, pup.escorted, litter.escorted, litter.escorted.has.pups, escorting.status)
+
+
+
+
+```
+

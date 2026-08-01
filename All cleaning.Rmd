@@ -64,7 +64,6 @@ all_cleaning$indiv[all_cleaning$indiv == "BM118"] <- "BM1118"
 
 all_cleaning$observation.duration <- as.numeric(all_cleaning$observation.duration)
 
-
 ```
 
 ## Exclude EGG dates
@@ -107,6 +106,7 @@ all_cleaning_onoff$time <- as.numeric(all_cleaning_onoff$time)
 ```
 
 ## Troubleshoot
+### Unmatched start-stops
 ```{r diagnosing}
 
 # find rows which are not matching up start-stops
@@ -138,49 +138,63 @@ all_cleaning_onoff <- all_cleaning_onoff %>%
 
 ```
 
+### Impossible durations
+```{r}
+all_cleaning_lh %>%
+ filter(indiv.session.duration > observation.duration)
+
+# there are 5 cases: 
+# BM1152 on 19/05/2025 - 00024.mp4
+# BM1077 on 23/01/2026 - 00051.mp4
+
+# turns out these videos have duplicate names
+# the (2) didn't come through
+# gone back to excel and fixed
+
+```
+
 ### Exclude MERGED videos
-*This is for videos which were joined together. Need to sort out properly but excluding for now.*
+*This is for videos which were joined together. Only one hadn't carried over the BORIS time offset (00036 and 00037 coded.tsv) so I fixed it in Excel.*
 
 ```{r }
 # merged video files (x AND y.tsv) show new timecodes for the second video 
 # this leads to indivs without the correct on-off pairs
 
 # remove (FOR NOW) files which are merged
-all_cleaning_onoff_excl <- all_cleaning_onoff %>%
-  filter(filename != "00036 and 00037 coded.tsv")
+# all_cleaning_onoff_excl <- all_cleaning_onoff %>%
+#  filter(filename != "00036 and 00037 coded.tsv")
 
 # rerun the check to make sure they have gone
-all_cleaning_onoff_excl %>%
-  group_by(indiv, observation.id) %>%
-  summarise(
-    n.rows    = n(),
-    n.starts  = sum(behaviour.type == "START"),
-    n.stops   = sum(behaviour.type == "STOP"),
-    n.other   = sum(!behaviour.type %in% c("START", "STOP")),  # anything unexpected
-    .groups   = "drop"
-  ) %>%
-  filter(n.starts != n.stops | n.other > 0) %>%
-  arrange(desc(n.other))
+# all_cleaning_onoff_excl %>%
+#  group_by(indiv, observation.id) %>%
+#  summarise(
+#    n.rows    = n(),
+#    n.starts  = sum(behaviour.type == "START"),
+#    n.stops   = sum(behaviour.type == "STOP"),
+#    n.other   = sum(!behaviour.type %in% c("START", "STOP")),  # anything unexpected
+#    .groups   = "drop"
+#  ) %>%
+#  filter(n.starts != n.stops | n.other > 0) %>%
+#  arrange(desc(n.other))
 
 ```
 
 ### Fixed MERGED videos
-#### First one
 ```{r}
 # thanks Anthropic...
 
-raw <- read_tsv("C:/Users/kinyonga/Desktop/BORIS exports/all_boris_files/00036 and 00037 coded.tsv", col_types = cols(.default = "c")) %>%
-  mutate(Time = as.numeric(Time))
+# raw <- read_tsv("C:/Users/kinyonga/Desktop/BORIS exports/all_boris_files/00036 and 00037 coded.tsv", col_types = cols(.default = "c")) %>%
+#  mutate(Time = as.numeric(Time))
 
-raw_fixed <- raw %>%
-  mutate(row_order = row_number()) %>%
-  arrange(row_order) %>%
-  mutate(
-    new_segment = Time < lag(Time, default = first(Time)),  # TRUE whenever time resets
-    segment_id  = cumsum(new_segment)) # checks how many segments (obs) there are
+# raw_fixed <- raw %>%
+#  mutate(row_order = row_number()) %>%
+#  arrange(row_order) %>%
+#  mutate(
+#    new_segment = Time < lag(Time, default = first(Time)),  # TRUE whenever time resets
+#    segment_id  = cumsum(new_segment)) # checks how many segments (obs) there are
 
 # check it's returning two segment ids, and n = # rows
-raw_fixed %>% count(segment_id)
+# raw_fixed %>% count(segment_id)
 
 # then need to assign the times of each video
 # so segment 0, n 0 = 0 seconds
@@ -188,18 +202,17 @@ raw_fixed %>% count(segment_id)
 
 # true durations in seconds from video files
 # including video 2, but there's no video 3 so it doesn't actually get applied
-true_durations <- c(`0` = 410, `1` = 302) 
+# true_durations <- c(`0` = 410, `1` = 302) 
 
 # offset per segment = the last Time value reached in the previous segment
 # so if video 1 is total 30 seconds, when video 2 starts, add 30 seconds offset to all
-segment_offsets <- data.frame(
-  segment_id = as.integer(names(true_durations)),
-  offset = c(0, cumsum(true_durations)[-length(true_durations)]))
+# segment_offsets <- data.frame(
+#  segment_id = as.integer(names(true_durations)),
+#  offset = c(0, cumsum(true_durations)[-length(true_durations)]))
 
-raw_fixed <- raw_fixed %>%
-  left_join(segment_offsets, by = "segment_id") %>%
-  mutate(Time_corrected = Time + offset)
-
+# raw_fixed <- raw_fixed %>%
+#  left_join(segment_offsets, by = "segment_id") %>%
+#  mutate(Time_corrected = Time + offset)
 
 ```
 
@@ -272,7 +285,7 @@ for (s in indivs) { # loop over each indiv
 # include daten in the results from the all_cleaning boris file
 # otherwise R doesn't know what to match up and creates totals per indiv rather than observation
 results_all_cleaning <- merge(results_all_cleaning,
-                 unique(all_cleaning_onoff_excl[, c("indiv", "observation.id", "daten", "observation.duration")]),
+                 unique(all_cleaning_onoff[, c("indiv", "observation.id", "daten", "observation.duration")]),
                  by = c("indiv", "observation.id"),
                  all.x = TRUE)
 
@@ -297,7 +310,7 @@ results_all_cleaning %>%
 ```
 
 # Get life history data
-## Get indivs per observation
+## Grid of indivs per observation
 ```{r indivs x obs}
 # need to create a grid of individuals for each obs to get presence/absence
 
@@ -307,8 +320,10 @@ all_sessions <- results_all_cleaning %>%
 
 # from group.comp, get list of indivs for each date + info
 individuals_per_date <- group.comp %>%
-  distinct(indiv, date, daten, age, sex, dob, em.or.death, 
-           age_category)
+  distinct(indiv, date, daten, age, sex, dob, em.or.death, age_category, mean.weight,
+           prop.weighed, prop.bs.help.dates, prop.esc.help.dates, groom.score, 
+           groom.rank, boldness.rank, pups.present, pup.3weeks.present,
+           litter.code, escort, pup.escorted)
 
 # create grid of all individuals (and their info) with each observation
 all_combinations <- individuals_per_date %>%
@@ -324,22 +339,53 @@ all_cleaning_lh <- all_combinations %>% # start with the observations-individual
               select(indiv, observation.id, indiv.session.duration,
                      bout.number, bout.duration, on.timecode, off.timecode),
             by = c("indiv", "observation.id")) %>%
-  mutate(indiv.session.duration = replace_na(indiv.session.duration, 0),    # then add zeros if didn't clean in a session,
-         bout.duration          = replace_na(bout.duration, 0),             # or in a bout
-         engagement             = ifelse(indiv.session.duration > 0, 1, 0)) # if engaged (ie duration > 0), give 1, if not, 0
+  # then add zeros if didn't clean in a session,
+  mutate(indiv.session.duration = replace_na(indiv.session.duration, 0),    
+         # or in a bout
+         bout.duration          = replace_na(bout.duration, 0),             
+         # if engaged (ie duration > 0), give 1, if not, 0
+         engagement             = ifelse(indiv.session.duration > 0, 1, 0))
 
+# need to get total sessions per day = opportunities
+# then total engagement/ day = successes
+# opps - successes = fails
+
+# get one row per indiv per session - so ignoring multiple bouts
+session_cleaning <- all_cleaning_lh %>%
+  group_by(indiv, daten, observation.id) %>%
+  summarise(engagement.session = max(engagement, na.rm = TRUE), # so per indiv, could be 1 or could be NA
+    .groups = "drop")
+
+# successes/fails per indiv per date
+indiv_date_level <- session_cleaning %>%
+  group_by(indiv, daten) %>%
+  summarise(opportunities = n_distinct(observation.id),
+            successes     = sum(engagement.session),
+            fails         = opportunities - successes,
+            .groups       = "drop")
+
+# join back
+all_cleaning_lh <- all_cleaning_lh %>%
+  left_join(indiv_date_level, by = c("indiv", "daten"))
+
+# get proportions
+all_cleaning_lh <- all_cleaning_lh %>%
+  group_by(observation.id, daten, indiv) %>%
+mutate(prop.engagement = successes / opportunities,
+       prop.duration = indiv.session.duration / observation.duration) %>%
+  ungroup()
 
 # double check any weird dates - what's in group.comp but not in r.a.c?
 group.comp %>%
   distinct(daten) %>%
   anti_join(all_cleaning_lh %>% distinct(daten), by = "daten")
 
-
 # next, create a column for field season based on dates of each visit 
 # so can compare across indivs in a close time period
 # e.g. subset to just look at May 2025 to start with
   
 ```
+
 
 ## Add total.cleaners
 ```{r total cleaners}
@@ -403,6 +449,7 @@ all_cleaning_lh <- all_cleaning_lh %>%
 
 ```
 
+
 # Eggsperiment
 *Subset only eggsperiment dates.*
 ```{r}
@@ -420,20 +467,96 @@ list_all_egg_dates <- treatment %>%
 all_cleaning_lh_eggs <- list_all_egg_dates %>%
   left_join(all_cleaning_lh, by = c("daten"))
 
+# remove NA
+all_cleaning_lh_eggs <- all_cleaning_lh_eggs %>%
+  filter(!is.na(indiv))
+
+# fix wrong names
+treatment$indiv[treatment$indiv == "BM1128"] <- "BF1128"
+treatment$indiv[treatment$indiv == "BM1126"] <- "BF1126" 
+treatment$indiv[treatment$indiv == "BF1131"] <- "BM1131" # a male according to database
+treatment$indiv[treatment$indiv == "BM118"] <- "BM1118" # BM1118 is misnamed BM118
 
 ```
 
 # Create overlaps
+## All individuals combo list
+*For the eggsperiment time - so excludes <= 90 days).*
+```{r}
+
+# get a list of unique individuals
+# create a list of all possible pairs
+# there are two options here: combn() or expand.grid
+
+# create unique list of indivs
+unique_indivs <- all_cleaning_lh_eggs %>%
+  filter(age > 90) %>%
+  distinct(indiv) # yay, 44 indivs for eggs!
+
+# should be the same as unique indivs in treatment (for eggs)
+unique_indivs_treatment <- treatment %>%
+  distinct(indiv)
+
+# who is in x and not in y 
+setdiff(unique_indivs, unique_indivs_treatment) # all correct
+
+# expand grid sort of most intuitive, but means you have to remove self-joins and duplicates
+dyad_list_grid <- expand.grid(unique_indivs$indiv, unique_indivs$indiv)
+summary(dyad_list_grid)
+
+dyad_list_grid$Var1 <- as.character(dyad_list_grid$Var1)
+dyad_list_grid$Var2 <- as.character(dyad_list_grid$Var2)
+
+dyad_list_grid2 <- dyad_list_grid %>%
+  filter(Var1 != Var2) %>% # delete indiv a where it's the same as indiv a
+  filter(Var1 < Var2) # only keeps dyads where indiv b is smaller than indiv b
+
+# combn does not include the self joins etc in the first place
+# run both, check they give same number of rows
+dyad_list <- combn(unique_indivs$indiv, 2, simplify = TRUE)
+
+# then transpose (t) so thin and long
+dyad_list <- t(dyad_list) 
+
+# convert to dataframe rather than list
+dyad_list <- as.data.frame(dyad_list)
+
+# rename columns
+dyad_list <- dyad_list %>%
+  rename(indiv.a = V1,
+         indiv.b = V2)
+
+```
+
+## All indivs per observation
+
+```{r}
+
+# so we have dyad_list
+# now we need unique observations with date
+unique_obs <- all_cleaning_lh_eggs %>%
+  distinct(observation.id, observation.duration, daten)
+
+# cross join
+dyad_list_obs <- dyad_list %>%
+  cross_join(unique_obs)
+
+# check this has worked
+# should be number of rows in dyad list * number of observations
+nrow(dyad_list) * nrow(unique_obs) # matches
+
+```
+
 ## Dyads per bout
 ```{r dyads}
 # create dyads
 
 # right so the issue here is we've got the stupid bouts
 # but we need them because indivs get on-off multiple times 
-# could be in the samme session as an indiv but not on at the same time
+# could be in the same session as an indiv but not on at the same time
 # so, need to duplicate everyone per bout??
-all_cleaning_overlap_bout <- all_cleaning_lh %>%
-inner_join(all_cleaning_lh, 
+all_cleaning_overlap_bout <- all_cleaning_lh_eggs %>%
+inner_join(all_cleaning_lh_eggs, 
            by = c("daten", "date", "observation.id", "observation.duration"),
            suffix = c(".a", ".b")) %>%
 # remove the self-pairs and duplicated dyads
@@ -517,9 +640,12 @@ mean(all_cleaning_overlap_bout$n.simultaneous[
 # group by obs and summarise
 # want to sum bout durations and see if any overlap in them
 all_cleaning_overlap_session <- all_cleaning_overlap_bout %>%
-  group_by(indiv.a, indiv.b, observation.id, observation.duration, daten) %>%
-  summarise(overlap.session.binary = ifelse(sum(overlap.bout.duration) > 0, "yes", "no"),
-            overlap.session.duration = sum(overlap.bout.duration))
+    filter(age.a > 90 | age.b > 90) %>%
+    group_by(indiv.a, indiv.b, observation.id, observation.duration, daten, 
+           indiv.session.duration.a, indiv.session.duration.b, prop.duration.a, prop.duration.b) %>%
+  summarise(binary.overlap = ifelse(sum(overlap.bout.duration) > 0, 1, 0),
+            duration.overlap = sum(overlap.bout.duration))
+
 
 # also filter to only keep dyads where >1 engaged?
 # filter(bout.duration.first > 0 | bout.duration.second > 0) %>%
@@ -527,25 +653,136 @@ all_cleaning_overlap_session <- all_cleaning_overlap_bout %>%
 # do you engage together, out of total ops alive & present to engage together?
 # because looking at overlap during cleaning once engage, not whether engage??
 
+# check that there aren't any overlaps > session duration
+all_cleaning_overlap_session %>%
+  filter(duration.overlap > indiv.session.duration.b)
+# none, good
 ```
 
-## Rejoin life history info
+## Merge with dyad-obs list
+```{r}
+# join in grid of all possible dyads
+all_eggs_overlap <- dyad_list_obs %>%
+  left_join(all_cleaning_overlap_session, 
+            by = c("indiv.a", "indiv.b", "observation.id", "observation.duration", "daten"))
+
+all_eggs_overlap <- all_eggs_overlap %>%
+  mutate(binary.overlap   = replace_na(binary.overlap, 0),
+         duration.overlap = replace_na(duration.overlap, 0),
+         indiv.session.duration.a = replace_na(indiv.session.duration.a, 0),
+         indiv.session.duration.b = replace_na(indiv.session.duration.b, 0),
+         prop.duration.a = replace_na(prop.duration.a, 0),
+         prop.duration.b = replace_na(prop.duration.b, 0))
+
+# remove BM1127 who died 
+all_eggs_overlap <- all_eggs_overlap %>%
+  filter(!((indiv.a == "BM1127" | indiv.b == "BM1127") & daten >= 45803))
+
+```
+
+## Edge list
 ```{r}
 
-# lh_info_for_overlap <- all_cleaning_lh %>%
- # select(indiv, age, sex, dob, em.or.death, age_category)
+# I need list of each dyad, collapsed to:
+# a) overlap yes/no (1/0)
+# b) proportion of overlaps
+# c) proportion of TIME overlapped
 
-# wait wait wait
-# issue here is that we need to look at a specific subset of the data
-# so that we can get the AGE FOR THAT TIME PERIOD
-# can't do a network of the whole lot, that's silly innit
+edge_list <- all_eggs_overlap %>%
+ group_by(indiv.a, indiv.b) %>%
+  summarise(prop.sessions.overlap   = sum(binary.overlap) / n(), # sum of yes out of number of rows
+            overlap.binary          = ifelse(prop.sessions.overlap > 0, 1, 0),
+            prop.duration.overlap.a = sum(duration.overlap) / sum(indiv.session.duration.a),
+            prop.duration.overlap.b = sum(duration.overlap) / sum(indiv.session.duration.b),
+            .groups = "drop") %>%
+  mutate(prop.duration.overlap.a = replace_na(prop.duration.overlap.a, 0),
+         prop.duration.overlap.b = replace_na(prop.duration.overlap.b, 0))
 
-
-# all_cleaning_overlap_session_lh <- all_cleaning_overlap_session %>%
-#  left_join()
+# make sure sum() goes around both numerator and denominator
+# otherwise will end up with sum of 0/0 and that -> NaNs
 
 
 ```
+
+## Visualise network graph
+```{r network graph}
+
+library("igraph")
+
+# get just the ones who did engage
+edge_list_select <- edge_list %>% 
+  filter(prop.sessions.overlap > 0) 
+
+# then create list of dyads and turn into matrix 
+edge_list_eggs <- as.matrix(edge_list_select %>% select(indiv.a, indiv.b))
+
+# make graph
+eggs_network <- graph_from_edgelist(edge_list_eggs, directed=FALSE)
+
+# add weightedness back in as an edge (E) (ie not a vertex, V)
+E(eggs_network)$weight <- edge_list_select$prop.sessions.overlap
+
+# some indivs never cleaned, so add them back
+# first check the list is correct
+all_egg_indivs <- unique(c(edge_list$indiv.a, edge_list$indiv.b))
+list(all_egg_indivs)
+
+# find which indivs aree missing (ie who's in all_eggs_indivs but not in eggs_network)
+missing_indivs <- setdiff(all_egg_indivs, V(eggs_network)$name) # V pulls from the graph vertex
+list(missing_indivs) # 3 indivs didn't clean during the eggsperiment
+ 
+# then add them as isolated vertices
+eggs_network <- add_vertices(eggs_network, length(missing_indivs), name = missing_indivs)
+
+# create attributes
+eggs_attributes <- all_cleaning_lh %>%
+  filter(age > 90) %>%
+  filter(field.visit == "May-Jun_2025") %>%
+  group_by(indiv) %>%
+  summarise(
+    age          = first(age),
+    age_category = first(age_category),
+    sex          = first(sex),
+    prop.weighed = first(prop.weighed),
+    groom.score  = first(groom.score), 
+      .groups = "drop")
+
+# then match group comp data according to indiv in eggs_attributes and in eggs_network
+# create new vertex for each
+V(eggs_network)$sex <- eggs_attributes$sex[match(V(eggs_network)$name, eggs_attributes$indiv)]
+V(eggs_network)$age <- eggs_attributes$age[match(V(eggs_network)$name, eggs_attributes$indiv)]
+V(eggs_network)$age_category <- eggs_attributes$age_category[match(V(eggs_network)$name, eggs_attributes$indiv)]
+V(eggs_network)$prop.weighed <- eggs_attributes$prop.weighed[match(V(eggs_network)$name, eggs_attributes$indiv)]
+V(eggs_network)$groom.score <- eggs_attributes$groom.score[match(V(eggs_network)$name, eggs_attributes$indiv)]
+
+# view attributes list - name, age, age_Cat, sex, prop.weighed, groom
+eggs_network
+
+# then assign colours to the vertices using ifelse
+# based on sex
+V(eggs_network)$color <- ifelse(V(eggs_network)$sex == "M", "dodgerblue2","seagreen3")
+
+V(eggs_network)$color <- NA # reset
+
+# pink if adult, orange if subadult
+V(eggs_network)$color <- ifelse(V(eggs_network)$age_category == "adult", "deeppink3","orange1")
+
+# plot the social network
+set.seed(498)
+eggs_net <- plot(eggs_network, 
+     layout = layout_with_fr(eggs_network, weights = E(eggs_network)$weight),
+     edge.width = E(eggs_network)$weight * 10,  # scale up for visibility, since your weights are tiny
+     vertex.size = 8, 
+     vertex.label.color = "black", vertex.label.cex = 0.8,
+     vertex.frame.color = NA)
+#  vertex.color = "#50c1f5" if colour all the same
+# vertex.label = NA,  to remove names
+
+# different layout functions improve the appearance
+# layout_with_kk as an alternative
+
+```
+
 
 
 # Obtain the NASA data
@@ -829,7 +1066,7 @@ weather_dates <- purrr::map_dfr(video_dates, pull_weather)
 # purrr (tidyverse) runs the function above once per date, acting like a for loop but less texty
 # map_dfr takes the list, applies function to each element one at a time, and stacks them together by row: dfr = "data frame, row-bind"
 
-# then merge back together into cleaning_longterm
+# then merge back together into all_cleaning_lh
 all_cleaning_lh <- all_cleaning_lh %>%
   left_join(weather_dates, by = "daten")
 
@@ -876,7 +1113,6 @@ all_cleaning_lh$temp_mean_12mnth_scale <- scale(all_cleaning_lh$temp_mean_12mnth
 
 
 ## Add seasons
-
 ```{r seasons}
 
 # add a column based on date for season
@@ -890,6 +1126,7 @@ all_cleaning_lh <- all_cleaning_lh %>%
   mutate(
     date = as.Date(daten, origin = "1899-12-30"), # add a date column first 
     month = month(date), # then create month column 
+    year  = year(date),
     season = case_when( # so can create seasons
       month %in% c(3, 4, 5, 6, 10, 11) ~ "wet",
       month %in% c(1, 2, 7, 8, 9, 12) ~ "dry"
@@ -904,11 +1141,30 @@ cor(all_cleaning_lh$temp_mean_6mnth, as.numeric(all_cleaning_lh$season == "wet")
 
 ```
 
+## Add field visits
+```{r field visits}
+
+# add a column based on each field period
+
+all_cleaning_lh <- all_cleaning_lh %>%
+  mutate(field.visit = case_when(
+        date >= as.Date("2022-01-01") & date < as.Date("2022-02-28") ~ "Jan-Feb_2022",
+        date >= as.Date("2022-11-01") & date < as.Date("2022-12-30") ~ "Nov-Dec_2022",
+        date >= as.Date("2023-03-01") & date < as.Date("2023-05-30") ~ "Mar-May_2023",
+        date >= as.Date("2024-01-01") & date < as.Date("2024-03-30") ~ "Jan-Feb_2024",
+        date >= as.Date("2025-03-01") & date < as.Date("2025-06-30") ~ "May-Jun_2025",
+        date >= as.Date("2026-01-01") & date < as.Date("2026-03-10") ~ "Jan-Feb_2026",
+    )
+  )
+
+```
+
+
 ## Duration subset
 ```{r duration subset}
 # create a dataset which just has cleaning durations > 0 
 # i.e. to only investigate indivs which clean
-all_cleaning_lh_dur <- all_cleaning_lh[all_cleaning_lh$indiv.session.duration > 0, ]
+all_cleaning_lh_dur <- all_cleaning_lh[all_cleaning_lh$engagement == 1, ]
 
 # was getting warnings so scaling the continuous variables
 all_cleaning_lh_dur$age_scale <- scale(all_cleaning_lh_dur$age)
@@ -1277,7 +1533,7 @@ boxplot(all_cleaning_lh$observation.duration ~ all_cleaning_lh$season)
 ```
 
 
-# # Sessions per season
+## Sessions per season
 *Can only do once have looked at all sessions in a time period. This subset does not show all data.*
 
 ```{r number of sessions}

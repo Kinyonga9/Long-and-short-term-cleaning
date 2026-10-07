@@ -24,7 +24,7 @@ library(ggeffects)
 ```
 
 
-# Importing and merging the BORIS CSV files
+# Importing BORIS CSV files
 
 ```{r importing and merging boris}
 
@@ -414,6 +414,15 @@ cleaning_longterm <- cleaning_longterm %>%
   mutate(present = ifelse(is.na(present), "present", present))
 
 ```
+
+# Eggsperiment
+```{r}
+
+
+
+
+```
+
 
 ## Exclude < 6 mnths
 
@@ -965,7 +974,6 @@ availability <- cleaning_longterm %>%
 
 ```{r numbers}
 
-# to view specific columns (which can also be used to select specific ones and create a new df)
 cleaning_longterm %>%
 select(prop.mongooses.engage, total.cleaners, total.sessions) %>% View()
 

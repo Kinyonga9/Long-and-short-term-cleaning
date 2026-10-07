@@ -32,7 +32,7 @@ so eg get score across four trials when 4 months, 8 months, 1 year, 2 years
 # get columns interested in, with no dependent variables
 all_cleaning_subsetforpca <- all_cleaning_lh %>%
   select(indiv, daten, age, sex, mean.weight, prop.weighed, prop.bs.help.dates, prop.esc.help.dates,
-         groom.score) %>%
+         groom.score, precip_sum_6mnth_scale, precip_sum_30d_scale, precip_sum_60d_scale, precip_sum_90d_scale, precip_sum_2weeks, season) %>%
   filter(!is.na(prop.weighed)) %>%
   filter(!is.na(groom.score)) %>%
   filter(!is.na(mean.weight))
@@ -50,8 +50,15 @@ all_cleaning_subsetforpca$prop.esc.help.dates <- as.numeric(all_cleaning_subsetf
                                                             
 all_cleaning_subsetforpca$groom.score <- as.numeric(all_cleaning_subsetforpca$groom.score)
 
+all_cleaning_subsetforpca$precip_sum_6mnth_scale <- as.numeric(all_cleaning_subsetforpca$precip_sum_6mnth_scale)
+all_cleaning_subsetforpca$precip_sum_90d_scale <- as.numeric(all_cleaning_subsetforpca$precip_sum_30d_scale)
+all_cleaning_subsetforpca$precip_sum_60d_scale <- as.numeric(all_cleaning_subsetforpca$precip_sum_30d_scale)
+all_cleaning_subsetforpca$precip_sum_30d_scale <- as.numeric(all_cleaning_subsetforpca$precip_sum_30d_scale)
+all_cleaning_subsetforpca$precip_sum_2weeks <- as.numeric(all_cleaning_subsetforpca$precip_sum_2weeks)
+
 # for the two categorical ones, convert to as factor then as numeric
 all_cleaning_subsetforpca$sex <- as.numeric(as.factor(all_cleaning_subsetforpca$sex))
+all_cleaning_subsetforpca$season <- as.numeric(as.factor(all_cleaning_subsetforpca$season))
 
 # all_cleaning_subsetforpca$age_category <- as.numeric(as.factor(all_cleaning_subsetforpca$age_category))
 
@@ -69,7 +76,7 @@ summary(pc) # how much variance the PCs explain
 
 ## PCA plot
 ```{r}
-library("devtools")
+# library("devtools")
 library("ggbiplot")
 
 pca_plot <- ggbiplot(pc,
@@ -97,7 +104,6 @@ weights.1B <- read.csv("C:/Users/kinyonga/Desktop/All Mongoose Files/Admin/weigh
 
 names(weights.1B)<-tolower(names(weights.1B))    # lowercase
 weights.1B$daten <- as.numeric(weights.1B$daten) # as numeric
-
 
 # fix misnamed indivs
 weights.1B$indiv[weights.1B$indiv == "BM1066"] <- "BF1066" 
@@ -136,10 +142,16 @@ weights.1B_last10yr <- weights_indiv %>%
 
 # bring in dob, em.or.death, age
 group.comp.forweights <- group.comp %>%
-  select(indiv, daten, sex, age, dob, em.or.death)
+  group_by(indiv) %>%
+  summarise(sex = first(sex),
+            dob = first(dob),
+            em.or.death = first(em.or.death), 
+            .groups = "drop")
 
 weights.1B_last10yr <- weights.1B_last10yr %>%
-  left_join(group.comp.forweights, by = c("indiv", "daten"))
+  left_join(group.comp.forweights, by = c("indiv"))
+
+weights.1B_last10yr$age <- weights.1B_last10yr$daten - weights.1B_last10yr$dob
 
 # want a column for age time point and one for number of weighing events in that point
 # then successes = total times was weighed
@@ -147,8 +159,8 @@ weights.1B_last10yr <- weights.1B_last10yr %>%
 weights.1B_last10yr <- weights.1B_last10yr %>%
   group_by(indiv) %>%
   mutate(age_point = case_when(
-    age >= 90  & age <= 120 ~ "2-4 months",
-    age >= 180 & age <= 210 ~ "5-7 months",
+  #  age >= 90  & age <= 120 ~ "2-4 months",
+  #  age >= 180 & age <= 210 ~ "5-7 months",
     age >= 360 & age <= 395 ~ "11-13 months", # 1 m before and 1 m after 1 year old
     age >= 510 & age <= 540 ~ "16-18 months", 
     age >= 780 & age <= 810 ~ "24-26 months",
@@ -156,8 +168,8 @@ weights.1B_last10yr <- weights.1B_last10yr %>%
     age >= 1150 & age <= 1170 ~ "36-38 months",
     age >= 1320 & age <= 1350 ~ "42-44 months",
     age >= 1500 & age <= 1530 ~ "48-50 months"
-    )) %>%
 #    age >= 1800 & age <= 1860 ~ "5 years"
+        )) %>%
   ungroup() %>%
 filter(!is.na(age_point)) # this is key! removes age points which are impossible from the expand grid
 
@@ -204,12 +216,13 @@ library(rptR)
 rpt(cbind(weighing.successes, weighing.fails) ~ age_point + (1 | indiv),
           grname = "indiv", 
           data = weights_with_age_3, datatype = "Proportion",
-          nboot = 10, npermut = 0)
-# around 15-17%, whether accounting or not for age point
+          nboot = 1000, npermut = 1000)
+# around 40% repeatability
 
 ```
 
 ## Cleaning
+*Needs more data!!!*
 ```{r cleaning repeatability}
 
 # then I need to expand so each indiv for each date
@@ -228,33 +241,34 @@ clean_grid <- expand.grid(unique_clean_dates$daten, unique_clean_indivs$indiv) %
 
 # merge together
 all_cleaning_lh_repeatability <- clean_grid %>%
-  left_join(all_cleaning_lh, by = c("daten", "indiv"))
+  left_join(all_cleaning_lh, by = c("daten", "indiv")) %>%
+  filter(age > 90)
 
 # want a column for age time point and one for number of weighing events in that point
 # then successes = total times was weighed
 
 all_cleaning_lh_repeatability <- all_cleaning_lh_repeatability %>%
   group_by(indiv) %>%
-  mutate(age_point = case_when(
-    age >= 180 & age <= 210 ~ "6-7 months",
-    age >= 360 & age <= 395 ~ "12-13 months", # 1 m before and 1 m after 1 year old
-    age >= 510 & age <= 540 ~ "17-18 months", 
-    age >= 1150 & age <= 1170 ~ "37-38 months",
-    age >= 1500 & age <= 1530 ~ "49-50 months"
-    )) %>%
-#    age >= 1800 & age <= 1860 ~ "5 years"
+  mutate(cleaning.window = case_when(
+    daten >= 44578 & daten <= 44604 ~ "Jan-Feb 2022",
+    daten >= 44876 & daten <= 44905 ~ "Nov-Dec 2022",
+    daten >= 45015 & daten <= 45051 ~ "Apr-May 2023",
+    daten >= 45265 & daten <= 45278 ~ "Nov-Dec 2023",
+    daten >= 45316 & daten <= 45350 ~ "Jan-Feb 2024",
+    daten >= 45787 & daten <= 45813 ~ "May-Jun 2025",
+    daten >= 46038 & daten <= 46067 ~ "Jan-Feb 2026")) %>%
   ungroup() %>%
-filter(!is.na(age_point)) # this is key! removes age points which are impossible from the expand grid
+filter(!is.na(cleaning.window)) # this is key! removes age points which are impossible from the expand grid
 
 # need to filter to one per day to remove morning/evening issues
 all_cleaning_lh_repeatability_date <- all_cleaning_lh_repeatability %>%
-  group_by(indiv, daten, age_point, sex) %>%
+  group_by(indiv, daten, cleaning.window, sex) %>%
   summarise(cleaned.this.day = as.integer(any(engagement > 0, na.rm = TRUE)),
             .groups = "drop")
     
 # then get age points
 cleaned_with_age <- all_cleaning_lh_repeatability_date %>%
-  group_by(indiv, age_point) %>%
+  group_by(indiv, cleaning.window) %>%
   summarise(sex                    = first(sex),
             cleaning.opportunities = n_distinct(daten), # weighing opps = # dates = # rows
             cleaning.successes     = sum(cleaned.this.day > 0), # number of times > 0 
@@ -269,18 +283,48 @@ cleaned_with_age$indiv <- as.factor(cleaned_with_age$indiv)
 # filter indivs with > 3 time points
 cleaned_with_age_2 <- cleaned_with_age %>%
   group_by(indiv) %>%
-  filter(n_distinct(age_point) >= 2) %>%
+  filter(n_distinct(cleaning.window) >= 2) %>%
     ungroup()
 
 library(rptR)
 rpt(cbind(cleaning.successes, cleaning.fails) ~ (1 | indiv),
           grname = "indiv", 
-          data = cleaned_with_age, datatype = "Proportion",
-          nboot = 10, npermut = 0)
+          data = cleaned_with_age_2, datatype = "Proportion",
+          nboot = 100, npermut = 10)
 # around 15-17%, whether accounting or not for age point
 
 ```
 
+# Asym of weight against age
+```{r}
+
+growth_model <- nls(mean.weight ~ SSasymp(age, Asym, R0, lrc),
+                     data = all_cleaning_lh)
+
+all_cleaning_lh$weight.expected <- predict(
+  growth_model, 
+  newdata = data.frame(age = all_cleaning_lh$age)
+)
+
+all_cleaning_lh$weight.residual <- all_cleaning_lh$mean.weight - all_cleaning_lh$weight.expected
+
+# how many rows got a usable residual, vs missing?
+sum(!is.na(all_cleaning_lh$weight.residual))
+sum(is.na(all_cleaning_lh$weight.residual))
+
+# confirm the residual is no longer strongly tied to age
+# (if this is still a big number, something's off — the point was to remove the age relationship)
+cor(all_cleaning_lh$age, all_cleaning_lh$weight.residual, use = "complete.obs")
+
+library(ggplot2)
+
+ggplot(all_cleaning_lh, aes(x = age, y = mean.weight)) +
+  geom_point(alpha = 0.3) +
+  geom_line(aes(y = weight.expected), color = "red", linewidth = 1) +
+  labs(title = "Weight vs age with fitted growth curve",
+       x = "Age", y = "Weight")
+
+```
 
 
 # VIF for correlated traits
@@ -291,9 +335,49 @@ cor(all_cleaning_lh$age, all_cleaning_lh$mean.weight, use = "complete.obs")
 all_cleaning_lh$sex <- as.numeric(as.factor(all_cleaning_lh$sex))
 
 library(car)
-vif_model_weight <- lm(engagement ~ age + mean.weight + sex + groom.score,
-                            data = all_cleaning_lh)
+vif_model_weight <- lm(engagement ~ precip_sum_6mnth_scale + age + weight.residual + sex,
+                            data = session_level_cleaning)
 vif(vif_model_weight)
+
+
+####
+
+engage_weight <- lm(engagement ~ age + mean.weight + prop.weighed + sex,
+                            data = session_level_cleaning)
+vif(engage_weight)
+
+```
+
+# Observer boldness
+```{r observer boldness}
+
+boldness_obs_weigh <- group.comp %>%
+  group_by(indiv) %>%
+  summarise(boldness.score = first(boldness.score),
+            boldness.ranked = first(boldness.ranked),
+            weigh.successes = first(weigh.successes),
+            weigh.fails = first(weigh.fails),
+            weigh.opps = first(weigh.opps),
+            prop.weighed   = first(prop.weighed),
+            .groups = "drop") %>%
+  filter(!is.na(boldness.score)) %>%
+  filter(!indiv %in% c("BF1205", "BF1208", "BF1211", "BM1207", "BM1209", "BM1210", "BM1214"))
+  
+View(boldness_obs_weigh %>% select(indiv, boldness.ranked, boldness.score, prop.weighed))
+
+cor.test(boldness_obs_weigh$boldness.score, boldness_obs_weigh$prop.weighed)
+# significantly negatively correlated? :#
+
+bold_correl <- glmmTMB(cbind(weigh.successes, weigh.fails) ~ boldness.score + (1 | indiv),
+                       family = binomial,
+                       data = boldness_obs_weigh)
+summary(bold_correl)
+# ok yeah still negatively correlated
+# same with or without pups in there
+
+cor.test(boldness_obs_weigh$boldness.score, boldness_obs_weigh$boldness.ranked)
+
+
 
 ```
 
@@ -301,36 +385,43 @@ vif(vif_model_weight)
 # Engagement model
 ```{r engagement}
 
+library(glmmTMB)
+
 # scale age
 all_cleaning_lh$age.scaled <- scale(all_cleaning_lh$age)
 
 # les bases
-indiv_diff_eng <- glmmTMB(engagement ~ age.scaled + sex + mean.weight + prop.weighed + prop.esc.help +
-                          (1 | indiv), 
+indiv_diff_eng <- glmmTMB(engagement ~ sex + age + weight.residual + prop.weighed +
+                          groom.score + prop.esc.help.dates + prop.bs.help.dates +
+                            precip_sum_6mnth_scale + precip_sum_30d_scale + (1 | indiv) + (1 | daten),
                           family = binomial,
-                          data = all_cleaning_lh)
+                          data = session_level_cleaning)
 summary(indiv_diff_eng)
+
+library(performance)
+icc(indiv_diff_eng)  # Intraclass Correlation Coefficient — same concept as repeatability
+
+# or use engagement instead of cbind(successes, fails) 
+
 # ok interesting
-# heavier mongooses clean MORE
-# younger mongooses clean MORE 
+# model run 26/09/2026
+# younger indivs clean more
+# males clean more
+# heavier indivs clean more 
+# no effect of any of the other variables
 
+# remove weight and only age becomes significant
+# remove age and 
+# males still clean more 
+# heavier indivs still clean more
+# indivs weighed LESS OFTEN clean more (~ correl w/ youth?)
+# indivs who groom less ditto
 
-# weight seems to explain most of the male bias 
+# would weight explain most of the male bias?
 # with heavier individuals cleaning more - ie ones for whom it's a luxury??
-
-
-## all of them - note this needs to be thought out and refined 
-# engagement
-indiv_diff_eng2 <- glmmTMB(engagement ~ sex + age + mean.weight + prop.weighed + groom.score + 
-                            prop.esc.help.dates + prop.bs.help.dates + 
-                          (1 | indiv) + (1 | daten), 
-                          family = binomial,
-                          data = all_cleaning_lh)
-summary(indiv_diff_eng2)
-
 # want to avoid overlap with previous period of data collection for cleaning
 
-# don't include date while there's only one session/day
+# WEIGHT IS CORRELATED WITH AGE, AND AGE IS CORRELATED WITH MANY OF THE OTHER TRAITS
 
 
 ```
@@ -351,12 +442,29 @@ plot(diagnose_indivdiffs) # no sig issues
 library(car)
 
 # have to fit a basic model without random effects for VIFs
-diffsmodel <- lm(engagement ~ sex + age + mean.weight,
+diffsmodel <- lm(engagement ~ sex + age + weight.residual + prop.weighed + groom.score +
+                   prop.esc.help.dates + prop.bs.help.dates,
                  data = all_cleaning_lh)
 
 vif(diffsmodel)
 
 #### but these ARE correlated
+```
+
+## Correlation check
+```{r }
+
+behavioural_traits <- all_cleaning_lh %>%
+  select(age, weight.residual, prop.weighed, groom.score,
+                   prop.esc.help.dates, prop.bs.help.dates)
+
+cor_matrix <- cor(behavioural_traits, use = "pairwise.complete.obs")
+print(round(cor_matrix, 2))
+
+library(corrplot)
+corrplot(cor_matrix, method = "number")
+
+
 
 ```
 
@@ -375,3 +483,52 @@ indiv_diff_dur <- glmmTMB(prop.duration ~ sex + age + mean.weight +
 summary(indiv_diff_dur)
 
 ```
+
+# Learning model
+## Pup assoc
+```{r}
+
+# exclude those who never cleaned as that's lack of data rather than actually not 
+escort_ee_cleaning_clean <- confident_escorting %>%
+  filter(prop.cleaned.pup > 0) %>%
+  filter(prop.cleaned.escort > 0)
+
+# using the cbind version shows how many opportunities the proportion is calculated from
+# is there a way to offset prop.cleaned.escort?
+
+pup_escort_learning <- glmmTMB(prop.cleaned.pup ~ prop.cleaned.escort + cleaning.opps.escort + cleaning.opps.pup + (1 | pup) + (1 | escort),
+                               family = binomial,
+                               data = escort_ee_cleaning_clean)
+summary(pup_escort_learning)
+
+
+```
+
+## Raw assoc
+```{r}
+
+# exclude non cleaners and Name not found
+confident_nearest_neighbour_clean <- confident_nearest_neighbour %>%
+  filter(prop.cleaned.pup > 0) %>%
+  filter(prop.cleaned.nn > 0) %>%
+  filter(!nearest.neighbour == "Name not found")
+
+
+# cleaning scores
+nn_cleaning <- glmmTMB(prop.cleaned.pup ~ prop.cleaned.nn + cleaning.opps.nn +
+                         cleaning.opps.pup + prop.scans.escorted + (1 | pup) + (1 | nearest.neighbour),
+                         family = binomial,
+                         data = confident_nearest_neighbour_clean)
+summary(nn_cleaning)
+
+# ranked cleaning
+nn_cleaning_rank <- glmmTMB(interquartile.pup ~ interquartile.nn + prop.scans.escorted + 
+                            (1 | pup) + (1 | nearest.neighbour),
+                            family = gaussian,
+                            data = confident_nearest_neighbour_clean)
+summary(nn_cleaning_rank)
+
+
+
+```
+

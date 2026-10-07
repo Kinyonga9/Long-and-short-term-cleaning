@@ -16,7 +16,7 @@ of interest 3. assigns mean weight for preceding 30 days for each
 individual in group comp 4. assigns a habituation score based on the
 weighing data 5. looks for some errors in the database
 
-*Things to check.* *Check RESTARTS and name changes. E.g. BM1021
+*Things to check.* *Check RESTARTS and name changes. E.g. BM1022
 (formerly BM1019) is duplicated with one birth date and one restart
 date. Need to obtain oestrus/pregnancy data.*
 
@@ -36,6 +36,10 @@ library(lme4)
 library(nasapower)
 library(glmmTMB)
 library(ggeffects)
+
+# detach("package:segmented", unload=TRUE)
+# detach("package:MASS", unload=TRUE)
+
 
 ```
 
@@ -129,6 +133,11 @@ start.end$birth.daten<-ifelse(is.na(start.end$birth.daten),0,start.end$birth.dat
 ## Weighing dates
 ```{r}
 
+weights.1B <- read.csv("C:/Users/kinyonga/Desktop/All Mongoose Files/Admin/weights_1B_2005-2026.csv", header=T, stringsAsFactors=F)
+names(weights.1B) <- tolower(names(weights.1B)) 
+
+weights.1B$daten <- as.numeric(weights.1B$daten)
+
 weight_dates <- weights.1B %>%
   distinct(daten)
 
@@ -220,7 +229,7 @@ sample.dates <- data.frame(
   date         = dates_list,
   daten        = daten_vals,
   stringsAsFactors = FALSE) %>%
-  crossing(pack = packs) %>%                    # creates every combination of date x pack
+  tidyr::crossing(pack = packs) %>%                    # creates every combination of date x pack
   arrange(pack, daten) %>%                      # sort by pack then date
   mutate(sample.event = 1:n())                  # renumber sample events after expansion
 
@@ -332,7 +341,7 @@ start.end$end.daten[start.end$indiv == "BM1021"] <- 45486
 start.end$end.daten[start.end$indiv == "BM999"] <- 44788 # midway of next & previous em/deaths in "missing" spreadsheet - 15/08/2022
 start.end$end.daten[start.end$indiv == "BM998"] <- 44788 # midway of next & previous em/deaths in "missing" spreadsheet
 start.end$end.daten[start.end$indiv == "BM1001"] <- 44749 # eviction on this date, which a sibling left during - 07/07/2022
-start.end$end.daten[start.end$indiv == "BF1008"] <- 45153 # eviction on this date, which a sibling left during - 15/08/2022
+start.end$end.daten[start.end$indiv == "BF1008"] <- 45153 # eviction on this date, which a sibling left during - 15/08/2023W
 
 start.end$end.daten[start.end$indiv == "BF1037"] <- 45486 # evicted to 1U on this date, glitching in database - 13/07/2024
 
@@ -495,8 +504,18 @@ group.comp <- group.comp.all.packs[group.comp.all.packs$pack=="1B",]
 
 ```
 
-# Group metrics
+## Missing litter codes
 
+```{r}
+
+group.comp$litter.code[group.comp$indiv == "BF1126"] <- "B2405"
+group.comp$litter.code[group.comp$indiv == "BF1151"] <- "B2501"
+group.comp$litter.code[group.comp$indiv == "BF1149"] <- "B2501"
+group.comp$litter.code[group.comp$indiv == "BF1157"] <- "B2502"
+
+```
+
+# Group metrics
 ```{r}
 # mean pack size for all groups, measured in Jan and June each year 2005-2025
 # and range and SE
@@ -513,6 +532,7 @@ group.comp.all.packs %>%
     min = min(pack.size.adults),
     max = max(pack.size.adults)
   )
+
 
 # mean = 11.6
 # standard error = 0.38
@@ -568,11 +588,1073 @@ group.comp.all.packs %>%
 
 # THEN NEED TO ASSIGN EACH PACK A QUALIFIER OF "NEAR VILLAGE" OR "OUTSIDE"
 
+# data on all packs for Jan 2026
+
+View(group.comp.all.packs %>%
+  distinct(date, pack, pack.size.adults) %>% # get unique by pack, date, pack size
+  filter(date == "2026-01-01") %>%
+  group_by(pack) %>%
+  summarise(
+    mean.pack.size = mean(pack.size.adults, na.rm = TRUE),
+#     se_pack_size   = sd(pack.size.adults, na.rm = TRUE) / sqrt(n),
+#    sd_pack_size   = sd(pack.size.adults),
+    min.adults = min(pack.size.adults),
+    max.adults = max(pack.size.adults)
+  ))
+```
+
+# Get mean weight for last 30 days
+*Note: there are some erroneous weight measurements, e.g. extra 0s...*
+
+*Note that the weights do not always change - e.g. only one weight in the last 30 days, and NaNs if no weight recorded.*
+
+```{r weights}
+
+weights.1B <- read.csv("C:/Users/kinyonga/Desktop/All Mongoose Files/Admin/weights_1B_2005-2026.csv", header=T, stringsAsFactors=F)
+
+# lowercase
+names(weights.1B)<-tolower(names(weights.1B)) 
+
+weights.1B$daten <- as.numeric(weights.1B$daten)
+group.comp$daten <- as.numeric(group.comp$daten)
+
+# misnamed indivs
+weights.1B$indiv[weights.1B$indiv == "BM1066"] <- "BF1066" 
+weights.1B$indiv[weights.1B$indiv == "BF1O66"] <- "BF1066" 
+weights.1B$indiv[weights.1B$indiv == "BF1O67"] <- "BF1067" 
+weights.1B$indiv[weights.1B$indiv == "BF1O69"] <- "BF1069" 
+weights.1B$indiv[weights.1B$indiv == "BM1O96"] <- "BM1096" 
+weights.1B$indiv[weights.1B$indiv == "BFF1102"] <- "BF1102" 
+weights.1B$indiv[weights.1B$indiv == "BM,1168"] <- "BM1168" 
+weights.1B$indiv[weights.1B$indiv == "BM1020"] <- "BF1020" 
+weights.1B$indiv[weights.1B$indiv == "BM1019"] <- "BM1022"
+weights.1B$indiv[weights.1B$indiv == "BM1017"] <- "BM1021"
+
+# fix weird weights - arbitrary cut off
+weights.1B$weight[weights.1B$weight > 4000] <- NA 
+
+# group.comp is  made of all the indivs alive on the sample.dates
+for (i in 1:length(group.comp$indiv)) # for each individual in group comp
+  { 
+  group.comp$mean.weight [i] <- mean(weights.1B$weight[which( # get mean weight
+        weights.1B$indiv == group.comp$indiv[i] # which matches indivs in weights and group comp
+                             & weights.1B$daten<=group.comp$daten[i] # and filters for date
+                             & weights.1B$daten>group.comp$daten[i]-30)]) # and for -30 days before
+}  # and applies directly to group.comp
+
+
+
+```
+
+# Habituation weight data
+
+```{r assign boldness score}
+
+# to remove specific individual:
+# weights.1B <- weights.1B[weights.1B$indiv != "BM999", ] # has no end date
+
+# some indivs have more weights listed than weighing opps (ie dates)
+# some may have been weighed twice on one day by mistake
+# so need to only look at first weight/session
+
+# remove duplicate entries for individuals on the same date
+weights.unique <- weights.1B[!duplicated(weights.1B[, c("indiv", "daten")]), ] # the ! removes duplicates
+any(duplicated(weights.unique[, c("indiv", "daten")]))  # should be FALSE if no duplicates left
+
+# total weighing events across lifespan
+weigh.events <- as.data.frame(table(weights.unique$indiv)) # creates a new dataframe
+names(weigh.events) <- c("indiv", "total.weigh.events") # two columns, with ID and number of weighings per individual
+
+# adds birth and em/death for each individual 
+# NEED TO CHECK RESTARTS & NAMES THOUGH!
+weigh.events$start.dates<-start.end$birth.daten[match(weigh.events$indiv, start.end$indiv)] # add dob
+weigh.events$end.dates<-start.end$end.daten[match(weigh.events$indiv, start.end$indiv)] # add dod/emm
+
+# some NAs in birth date are messing things up - check who and why
+sum(is.na(weigh.events$start.dates))
+print(weigh.events[is.na(weigh.events$start.dates), c("indiv", "start.dates", "end.dates")])
+
+# now need to see how many of the unique weighing dates occur within an individual's life
+# make a list of the unique dates from original weight data
+unique.weigh.dates <- sort(unique(weights.1B$daten)) 
+
+for (i in 1: nrow(weigh.events))  {
+  weigh.events$total.opportunities[i] <- length(
+                          unique.weigh.dates[unique.weigh.dates >= weigh.events$start.dates[i] &
+                                             unique.weigh.dates <= weigh.events$end.dates[i]])
+}
+
+# get rid of NAs
+# weigh.events.clean <- na.omit(weigh.events[, c("start.dates", "end.dates", "indiv", "total.weigh.events")])
+
+
+# create a column to show proportion of weighing events each individual had
+weigh.events$prop.weighed <- weigh.events$total.weigh.events / weigh.events$total.opportunities
+
+# we don't want anyone who is above 1 or below 0
+# ie weighed more often than possible or less than possible
+weigh.events %>%
+  filter(prop.weighed > 1) # BF1161 is infinite for prop.weighed
+
+weigh.events %>%
+  filter(prop.weighed < 0) # none
+
+# view which indivs are the issues
+weigh.events$indiv[weigh.events$prop.weighed > 1] # originally was BM1068
+weigh.events$indiv[weigh.events$prop.weighed < 0]
+
+# diagnose the issue
+print(weigh.events[weigh.events$prop.weighed > 1, c("indiv", "total.weigh.events", "total.opportunities", "start.dates", "end.dates")])
+# BM1068 died Aug 2025 but weight data has somehow incorrectly been recorded for it since
+
+# force weight opportunities to end at death date
+weights.unique <- weights.unique %>%
+  filter(!(indiv == "BM1068" & daten > 45881))
+
+# now re-run from weigh.events <- as.data.frame(table(weights.unique$indiv))
+# up to print(weigh.events...)
+
+# merge in columns
+group.comp$prop.weighed<-weigh.events$prop.weighed[match(group.comp$indiv, weigh.events$indiv)]
+
+group.comp$weigh.successes<-weigh.events$total.weigh.events[match(group.comp$indiv, weigh.events$indiv)]
+group.comp$weigh.opps<-weigh.events$total.opportunities[match(group.comp$indiv, weigh.events$indiv)]
+group.comp$weigh.fails <- group.comp$weigh.opps - group.comp$weigh.successes
+
+```
+
+## Early life habituation data
+
+*Based on weighing opps in first 6 months of life.*
+
+```{r early life boldness}
+
+# 6 month cutoff in days
+six.months <- 182
+
+# or first year 
+one.year <- 365
+
+# already added start and end dates to weigh.events above
+# then create a 6-month cap: earliest of birth + 182 days, or actual end date if earlier
+weigh.events$end.dates.earlylife <- pmin(weigh.events$start.dates + six.months, 
+                                        weigh.events$end.dates, 
+                                        na.rm = TRUE)
+
+# for one year
+weigh.events$end.dates.earlylife1yr <- pmin(weigh.events$start.dates + one.year, 
+                                            weigh.events$end.dates, 
+                                            na.rm = TRUE)
+  
+# count successes within first 6 months only
+for (i in 1:nrow(weigh.events)) {
+  weigh.events$total.weigh.events.earlylife[i] <- sum(
+    weights.unique$indiv == weigh.events$indiv[i] &
+      weights.unique$daten >= weigh.events$start.dates[i] &
+      weights.unique$daten <= weigh.events$end.dates.earlylife[i])
+  }
+
+# successes for first year
+for (i in 1:nrow(weigh.events)) {
+  weigh.events$total.weigh.events.earlylife1yr[i] <- sum(
+    weights.unique$indiv == weigh.events$indiv[i] &
+      weights.unique$daten >= weigh.events$start.dates[i] &
+      weights.unique$daten <= weigh.events$end.dates.earlylife1yr[i],
+    na.rm = TRUE)
+}
+
+# count OPPORTUNITIES within first 6 months only
+for (i in 1:nrow(weigh.events)) {
+  weigh.events$total.opportunities.earlylife[i] <- length(
+    unique.weigh.dates[unique.weigh.dates >= weigh.events$start.dates[i] &
+                         unique.weigh.dates <= weigh.events$end.dates.earlylife[i]])
+  }
+
+# opportunities for first year
+for (i in 1:nrow(weigh.events)) {
+  weigh.events$total.opportunities.earlylife1yr[i] <- length(
+    unique.weigh.dates[unique.weigh.dates >= weigh.events$start.dates[i] &
+                         unique.weigh.dates <= weigh.events$end.dates.earlylife1yr[i]])
+}
+
+# get proportions 
+weigh.events$prop.weighed.earlylife <- weigh.events$total.weigh.events.earlylife / weigh.events$total.opportunities.earlylife
+
+# for first year 
+weigh.events$prop.weighed.earlylife1yr <- weigh.events$total.weigh.events.earlylife1yr / weigh.events$total.opportunities.earlylife1yr
+
+# match according to indiv to put in group.comp
+group.comp$prop.weighed.earlylife     <- weigh.events$prop.weighed.earlylife[match(group.comp$indiv, weigh.events$indiv)]
+
+group.comp$weigh.successes.earlylife  <- weigh.events$total.weigh.events.earlylife[match(group.comp$indiv, weigh.events$indiv)]
+
+group.comp$weigh.opps.earlylife       <- weigh.events$total.opportunities.earlylife[match(group.comp$indiv, weigh.events$indiv)]
+
+group.comp$weigh.fails.earlylife      <- group.comp$weigh.opps.earlylife - group.comp$weigh.successes.earlylife
+
+# for first year 
+group.comp$prop.weighed.earlylife1yr     <- weigh.events$prop.weighed.earlylife1yr[match(group.comp$indiv, weigh.events$indiv)]
+
+group.comp$weigh.successes.earlylife1yr  <- weigh.events$total.weigh.events.earlylife1yr[match(group.comp$indiv, weigh.events$indiv)]
+
+group.comp$weigh.opps.earlylife1yr       <- weigh.events$total.opportunities.earlylife1yr[match(group.comp$indiv, weigh.events$indiv)]
+
+group.comp$weigh.fails.earlylife1yr      <- group.comp$weigh.opps.earlylife1yr - group.comp$weigh.successes.earlylife1yr
+
+```
+
+# Observer boldness score
+```{r}
+observer_boldness <- read.csv("C:/Users/kinyonga/Desktop/All Mongoose Files/observer boldness score.csv", header = T, stringsAsFactors = F)
+
+observer_boldness2 <- observer_boldness %>%
+  select(-notes)
+
+group.comp <- group.comp %>%
+  left_join(observer_boldness2, by = c("indiv"))
+
+View(group.comp %>% 
+       group_by(indiv) %>%
+       summarise(boldness.score = first(boldness.score),
+                 boldness.ranked = first(boldness.ranked), 
+                 prop.weighed = first(prop.weighed),
+                 .groups = "drop") %>%
+       filter(!is.na(boldness.score)))
+
+```
+
+# Babysitting score
+## Babysitting across all date opportunities
+
+```{r babysitting dates}
+
+babysit <- read.csv("C:/Users/kinyonga/Desktop/Leela/Long and short-term cleaning/babysitting_2005-2026.csv", header=T, stringsAsFactors=F) 
+names(babysit)<-tolower(names(babysit)) # makes lowercase
+
+# remove duplicate entries for individuals on the same date
+babysit.unique <- babysit[!duplicated(babysit[, c("bs", "daten")]), ] # the ! removes duplicates
+any(duplicated(babysit.unique[, c("bs", "daten")]))  # should be FALSE if no duplicates left
+
+# total babysitting events across lifespan
+bs.events <- as.data.frame(table(babysit.unique$bs)) # creates a new dataframe
+names(bs.events) <- c("bs", "total.bs.events") # two columns, with number of babysittings per individual
+
+# adds birth and em/death for each individual (NEED TO CHECK RESTARTS & NAMES THOUGH)
+bs.events$start.dates<-start.end$birth.daten[match(bs.events$bs,start.end$indiv)] # add dob
+bs.events$end.dates<-start.end$end.daten[match(bs.events$bs,start.end$indiv)] # add dod/emm
+
+# now need to see how many of the unique dates occur within an individual's life
+# a list of unique weigh dates
+unique.bs.dates <- sort(unique(babysit$daten)) # makes a list of the unique dates from original weight data
+
+for (i in 1:nrow(bs.events)) {
+  bs.events$total.opportunities[i] <- length(unique.bs.dates[
+                                      unique.bs.dates >= bs.events$start.dates[i] &
+                                      unique.bs.dates <= bs.events$end.dates[i]])}
+
+bs.events_clean <- na.omit(bs.events[, c("start.dates", "end.dates", "bs", "total.bs.events" )])
+
+# creates a column to show proportion of weighing events each individual had
+bs.events$prop.babysat <- bs.events$total.bs.events / bs.events$total.opportunities
+bs.events$prop.babysat > 1 # hm we need to remove BM143, had 0 opps so is returning inf
+# fyi bs.events$prop.babysat[bs.events$prop.babysat > 1] shows the results
+print(bs.events$prop.babysat < 0)
+
+bs.events <- bs.events[-202, ] # removes row 202
+
+## assign 0 if NA opportunities
+bs.events$total.opportunities[is.na(bs.events$total.opportunities)] <- 0
+
+group.comp$prop.bs.help.dates<-bs.events$prop.babysat[match(group.comp$indiv, bs.events$bs)]
+group.comp$bs.successes.dates<-bs.events$total.bs.events[match(group.comp$indiv, bs.events$bs)]
+group.comp$bs.opps.dates<-bs.events$total.opportunities[match(group.comp$indiv, bs.events$bs)]
+
+```
+
+## Babysitting across all litter opportunities
+
+```{r babysitting litters}
+
+# pulls over unique babysitter-litter combos from the original babysitting data
+unique.bs.litters <- unique(babysit[, c("bs", "litter.code")])
+
+# counts how many unique litters each individual ever babysat
+bslitters <- as.data.frame(table(unique.bs.litters$bs)) # makes a new dataframe with unique babysitters
+names(bslitters) <- c("indiv", "litters.babysat") # adds the litters
+
+# brings over the first date for each litter
+babysit.dates <- babysit[!duplicated(babysit$litter.code), c("litter.code", "daten")]
+
+# adds birth and em/death for each individual (NEED TO CHECK RESTARTS & NAMES THOUGH)
+bslitters$start.date<-start.end$birth.daten[match(bslitters$indiv, start.end$indiv)]
+bslitters$end.date<-start.end$end.daten[match(bslitters$indiv, start.end$indiv)]
+
+# total opportunities = total number of litters
+for (i in 1:nrow(bslitters)) {
+  if (is.na(bslitters$start.date[i]) | is.na(bslitters$end.date[i])) {
+    bslitters$total.opps[i] <- NA # this NA can also be changed to 0 if I don't want NAs
+  } else {
+    bslitters$total.opps[i] <- length(babysit.dates$litter.code[
+      babysit.dates$daten >= (bslitters$start.date[i] + 365) &
+        babysit.dates$daten <= bslitters$end.date[i]])
+  }
+}
+
+## assign 0 if NA opportunities
+bslitters$total.opps[is.na(bslitters$total.opps)] <- 0
+
+# creates a column to show proportion of babysitting events each individual engaged in
+bslitters$prop.litters.babysat <- bslitters$litters.babysat / bslitters$total.opps
+
+# merging total proportion of litters babysat, bs successes, bs opps/trials
+group.comp$prop.bs.help.litters<-bslitters$prop.litters.babysat[match(group.comp$indiv,bslitters$indiv)]
+group.comp$bs.successes.litters<-bslitters$litters.babysat[match(group.comp$indiv,bslitters$indiv)]
+group.comp$bs.opps.litters<-bslitters$total.opps[match(group.comp$indiv,bslitters$indiv)]
+
+```
+
+# Escorting score
+
+*This looks at escorting in individuals > 12 months, cf Sanderson et al 2015.*
+
+## Escorting across all date opportunities
+
+```{r escorting dates}
+escort <- read.csv("C:/Users/kinyonga/Desktop/Leela/Long and short-term cleaning/escorting_2005-2026.csv", header=T, stringsAsFactors=F) 
+names(escort)<-tolower(names(escort)) 
+
+# remove duplicate entries for individuals on the same date
+escort.unique <- escort[!duplicated(escort[, c("escort", "daten")]), ]
+any(duplicated(escort.unique[, c("escort", "daten")]))  # should be FALSE 
+
+# total escorting events across lifespan
+esc.events <- as.data.frame(table(escort.unique$escort)) # create new dataframe
+names(esc.events) <- c("escort", "total.esc.events") # two columns
+
+# adds birth and em/death for each individual (NEED TO CHECK RESTARTS & NAMES THOUGH)
+esc.events$start.dates<-start.end$birth.daten[match(esc.events$escort,start.end$indiv)] # add dob
+esc.events$end.dates<-start.end$end.daten[match(esc.events$escort,start.end$indiv)] # add dod/emm
+
+# now need to see how many of the unique dates occur within an individual's life
+unique.esc.dates <- sort(unique(escort$daten)) 
+
+# create total opps per indiv for dates alive
+for (i in 1:nrow(esc.events)) {
+  esc.events$total.opportunities[i] <- length(unique.esc.dates[
+                                              unique.esc.dates >= esc.events$start.dates[i] &
+                                              unique.esc.dates <= esc.events$end.dates[i]])
+}
+
+# remove NAs
+esc.events <- na.omit(esc.events[, c("start.dates", "end.dates", "escort", "total.esc.events", "total.opportunities" )])
+
+## assign 0 if NA opportunities
+esc.events$total.opportunities[is.na(esc.events$total.opportunities)] <- 0
+
+# get proportion
+esc.events$prop.escorted <- esc.events$total.esc.events / esc.events$total.opportunities
+
+# remove BM111 as start daten = 0
+esc.events <- subset(esc.events, escort != "BM111")
+
+# check proportions are correct
+print(esc.events$prop.escorted > 1)
+print(esc.events$prop.escorted < 0)
+
+group.comp$prop.esc.help.dates <- esc.events$prop.escorted[match(group.comp$indiv, esc.events$escort)]
+group.comp$esc.successes.dates <- esc.events$total.esc.events[match(group.comp$indiv, esc.events$escort)]
+group.comp$esc.opps.dates <- esc.events$total.opportunities[match(group.comp$indiv, esc.events$escort)]
+
+```
+
+## Escorting across all litter opportunities
+
+```{r escorting litters}
+# get unique escort-litter combos from the original dataset
+escort.litters <- unique(escort[, c("escort", "litter")])
+
+# count how many unique litters each individual ever escorted
+escortlitters <- as.data.frame(table(escort.litters$escort)) 
+names(escortlitters) <- c("indiv", "litters.escorted") # add litters
+
+# first date for each litter, deleting duplicates
+litter.dates <- escort[!duplicated(escort$litter), c("litter", "daten")]
+
+# add birth and em/death for each individual (NEED TO CHECK RESTARTS & NAMES THOUGH)
+escortlitters$start.date<-start.end$birth.daten[match(escortlitters$indiv, start.end$indiv)]
+escortlitters$end.date<-start.end$end.daten[match(escortlitters$indiv, start.end$indiv)]
+
+# total opportunities = total number of litters
+for (i in 1:nrow(escortlitters)) {
+  if (is.na(escortlitters$start.date[i]) | is.na(escortlitters$end.date[i])) { # check for NAs
+    escortlitters$total.opps[i] <- NA # this NA can also be changed to 0 if I don't want NAs
+  } else {
+    escortlitters$total.opps[i] <- length(litter.dates$litter[ # opps = all litters
+      litter.dates$daten >= (escortlitters$start.date[i] + 365) & # within an indiv's life past 1 year old
+        litter.dates$daten <= escortlitters$end.date[i]])
+  }
+} 
+
+# added NA removal because error message
+# these two lines show where the problem is - seemingly some indivs missing start/ends
+which(is.na(escortlitters$start.date) | is.na(escortlitters$end.date))
+escortlitters[which(is.na(escortlitters$start.date) | is.na(escortlitters$end.date)), ]
+
+## assign 0 if NA opportunities
+escortlitters$total.opps[is.na(escortlitters$total.opps)] <- 0
+escortlitters$litters.escorted[is.na(escortlitters$litters.escorted)] <- 0
+
+# create a column to show proportion of escorting events each individual had
+escortlitters$prop.litters.escorted <- escortlitters$litters.escorted / escortlitters$total.opps
+
+# merge
+group.comp$prop.esc.help<-escortlitters$prop.litters.escorted[match(group.comp$indiv,escortlitters$indiv)]
+group.comp$esc.successes<-escortlitters$litters.escorted[match(group.comp$indiv,escortlitters$indiv)]
+group.comp$esc.opps.litters<-escortlitters$total.opps[match(group.comp$indiv,escortlitters$indiv)]
+
+```
+
+# Combined helping score
+```{r helping score}
+
+## assign 0 if NA opportunities
+# bs.opps.dates bs.opps.litters esc.opps.dates esc.opps
+group.comp$bs.opps.dates[is.na(group.comp$bs.opps.dates)] <- 0
+group.comp$bs.opps.litters[is.na(group.comp$bs.opps.litters)] <- 0
+group.comp$esc.opps.dates[is.na(group.comp$esc.opps.dates)] <- 0
+group.comp$esc.opps.litters[is.na(group.comp$esc.opps.litters)] <- 0
+
+# need to also assign 0 if had the opportunity to help but did not do so
+# opps.dates > 0 which filtres for indivs which did have the opportunity
+group.comp$prop.esc.help.dates[is.na(group.comp$prop.esc.help.dates)] <- 0
+group.comp$prop.bs.help.dates[is.na(group.comp$prop.bs.help.dates)] <- 0
+
+# combine escorting score and babysitting score to get mean helping 
+group.comp$helping <- (group.comp$prop.esc.help.dates + group.comp$prop.bs.help.dates) / 2 # helped on given days
+
+group.comp$helping.litters <- (group.comp$prop.esc.help + group.comp$prop.bs.help.litters) / 2 # helped for given litters
+
+```
+
+# Grooming score
+
+```{r grooming score}
+
+# load grooming data
+groom <- read.csv("C:/Users/kinyonga/Desktop/All Mongoose Files/Social networks and grooming/Intrasp grooming data/grooming data all dates.csv", header = TRUE, stringsAsFactors = FALSE)
+
+# add start, end and age to original dataset
+groom$start.dates <- start.end$birth.daten[match(groom$indiv, start.end$indiv)]
+groom$end.dates <- start.end$end.daten[match(groom$indiv, start.end$indiv)]
+groom$age <- groom$daten - groom$start.dates
+groom$sex <- group.comp$sex[match(groom$indiv, group.comp$indiv)]
+
+# now need to see how many of the unique grooming dates occur within an individual's life
+unique.groom.dates <- sort(unique(groom$daten)) # makes a list of the unique dates from original esc data
+for (i in 1:nrow(groom)) {
+                  groom$total.opportunities[i] <- length(
+                    unique.groom.dates[unique.groom.dates >= groom$start.dates[i] &
+                                 unique.groom.dates <= groom$end.dates[i]])
+}
+
+# filter to only scans where individual was present
+groom.present <- groom[groom$present == "1", ]
+
+# remove duplicates per session per individual
+groom.present.unique <- groom.present[!duplicated(groom.present[, c("indiv", "daten", "scan")]), ]
+
+# get the number of times (scans) an individual engaged in grooming (i.e. number of times grooming == 1)
+groom.events <- as.data.frame(table(groom.present$indiv[groom.present$grooming == 1]))
+names(groom.events) <- c("indiv", "total.grooming.events")
+
+# get the number of times an individual was present (i.e. present == 1 for a scan)
+groom.opps <- as.data.frame(table(groom$indiv[groom$present == 1]))
+names(groom.opps) <- c("indiv", "total.opportunities")
+
+# great grooming total opportunities, i.e. grooming / present
+groom.events$total.opportunities <- groom.opps$total.opportunities[match(groom.events$indiv, groom.opps$indiv)]
+
+# add birth and end dates
+groom.events$start.dates <- start.end$birth.daten[match(groom.events$indiv, start.end$indiv)]
+groom.events$end.dates <- start.end$end.daten[match(groom.events$indiv, start.end$indiv)]
+
+# proportion
+groom.events$prop.groomed <- groom.events$total.grooming.events / groom.events$total.opportunities
+
+# shouldn't be any proportions >1 or <0
+groom.events$prop.groomed > 1  
+groom.events$prop.groomed < 0   
+groom.events$prop.groomed[groom.events$prop.groomed > 1]  
+groom.events$prop.groomed[groom.events$prop.groomed < 0]
+
+# add to group.comp
+group.comp$groom.score <- groom.events$prop.groomed[match(group.comp$indiv, groom.events$indiv)]
+
+group.comp$total.grooming.events <- groom.events$total.grooming.events[match(group.comp$indiv, groom.events$indiv)]
+
+group.comp$total.groom.opps <- groom.events$total.opportunities[match(group.comp$indiv, groom.events$indiv)]
+
+```
+
+# High/low rankings
+
+```{r}
+
+group.comp <- group.comp %>%
+  mutate(boldness.rank = ifelse(prop.weighed > median(prop.weighed, na.rm = TRUE),
+                                 "high", "low"),
+         groom.rank = ifelse(groom.score > median(groom.score, na.rm = TRUE),
+                                 "high", "low"))
+
+# add boldness rank for 5 "quartiles"
+group.comp <- group.comp %>%
+  mutate(boldness.ranked = ntile(prop.weighed, 5))
+
+```
+
+# Reproductive stage
+```{r}
+
+# get dob and dod
+to_join_lh <- group.comp %>%
+  select(indiv, dob, em.or.death) %>%
+  group_by(indiv) %>%
+  summarise(dob = first(dob),
+            em.or.death = first(em.or.death),
+            .groups = "drop")
+
+# join
+lh <- lh %>%
+  left_join(to_join_lh, by = c("indiv"))
+
+# need columns for
+# oestrus start
+# oestrus end
+# litter birth date
+
+lh$date <- as.Date(lh$date, format = "%d-%b-%y")
+lh$daten <- as.numeric(lh$date) + 25569
+
+# we need data for SOES/EOES per individual
+# and BIRTHS per female
+# so get list of dates on which a female gave birth
+# and get list of dates on which oestrus started for that female
+# and on which oestrus ended
+# but MATCH UP 
+# ...
+# and need to match up according to cycle
+# cycle = NEXT litter with code == BORN
+# so will have
+# litter | start date of litter | oestrus start date for that litter | oestrus end date ditto
+
+# isolate female and litter and BIRTH
+lh_births <- lh %>%
+  filter(pack == "1B") %>%
+  filter(code == "BIRTH") %>%
+  pivot_wider(names_from = code,
+              values_from = daten)
+
+lh_births$date <- as.Date(lh_births$date, format = "%d-%b-%y")
+lh_births$daten <- as.numeric(lh_births$date) + 25569
+
+lh_births2 <- lh_births %>%
+  select(indiv, BIRTH, litter)
+            
+# then get oestrus start, end
+# litters next to oestrus start/end are the litters which were JUST BORN
+# i.e. birth STARTS the cycle, rather than ENDING it
+# also prefixed with "ES", need to remove that
+# remove everything before character 3 
+lh$litter_clean <- substr(lh$litter, 3, nchar(lh$litter))
+
+# get start and end dates of oestrus for each litter
+lh_oestrus <- lh %>%
+  filter(pack == "1B") %>%
+  filter(code == "SOES" | code == "EOES") %>%
+  select(litter_clean, code, daten) %>%   # narrow first
+  pivot_wider(names_from = code,
+              values_from = daten)
+
+# cool, now we need to match up
+# females who gave birth on a given day 
+# with the oestrus start/end dates OF THE NEXT LITTER
+# need to be matched up fuzzily
+
+library(fuzzyjoin)
+
+lh_oestrus_births <- lh_births2 %>%
+  fuzzy_left_join(lh_oestrus,
+                  by = c("litter" = "litter_clean", # this is what it matches on correctly
+                         "BIRTH" = "SOES"), # this is what will be fuzzy
+                  match_fun = list(`==`, `<=`)) %>% # this means that it HAS to == litter
+                  # but start oestrus date can be before or on the birth date
+  group_by(indiv, BIRTH) %>% # for each indiv/litter start date
+  slice_max(SOES, n = 1) %>% # choose only the latest (max) SOES date
+  ungroup()
+
+# ok so now we have 
+# dates you gave birth
+# dates of start of oestrus
+# dates of end of oestrus
+
+# but SOES and EOES apply to the NEXT litter
+# so when we're trying to assign pregnancy, if we do after oestrus but before birth
+    # that assumes the birth that was BEFORE oestrus, not after
+# so need to create a new col which is one litter ahead
+# then match up end of oestrus to that one
+
+?lead
+
+lh_oestrus_births2 <- lh_oestrus_births %>%
+  arrange(indiv, BIRTH) %>%
+  group_by(indiv) %>%
+  mutate(next.birth = lead(BIRTH)) %>%
+  ungroup()
+
+# and we need to merge these back into group comp according to cycle
+# so another fuzzy join on litter and date
+
+group.comp.filtered <- group.comp %>%
+  filter(sex == "F") %>% # only females 
+  filter(age > 300) %>%  # only adults
+  fuzzy_left_join(lh_oestrus_births2,
+                  by = c("indiv" = "indiv", # this is what it matches on correctly
+                         "daten" = "BIRTH"), # this is what will be fuzzy
+                  match_fun = list(`==`, `>=`)) %>% # this means that it HAS to == indiv
+                  # but date can be on or after the birth date
+  rename(indiv = indiv.x) %>%
+  select(-indiv.y, -litter) %>%          # drop the duplicates from lh_oestrus_births
+  # then we need to keep only the latest oestrus date, to make sure it's matching correctly
+  # so slice, but slice will drop NAs if there's another option, so 
+group_by(indiv, daten) %>%
+  arrange(desc(BIRTH), .by_group = TRUE) %>%   # sort NAs last automatically
+  slice(1) %>%                                  # always keeps one row, even if it's the NA one
+  ungroup()
+
+# then merge into group comp
+group.comp.filtered2 <- group.comp.filtered %>%
+  select(litter_clean, next.birth, BIRTH, SOES, EOES)
+
+group.comp <- group.comp %>%
+  left_join(group.comp.filtered %>% 
+              select(indiv, daten, BIRTH, SOES, EOES, next.birth), 
+            by = c("indiv", "daten"))
+
+# so then case_when it
+group.comp <- group.comp %>%
+  mutate(repro.stage = case_when(
+#    daten == BIRTH                         ~ "parturition", # remove parturition because too few samples
+    daten >= BIRTH & daten <= BIRTH + 30    ~ "lactating",
+    daten >= SOES & daten <= EOES          ~ "oestrus",
+    daten >  EOES  & daten <  next.birth &
+      daten >= next.birth - 60              ~ "pregnant",
+        TRUE ~ NA_character_
+))
+
+# BIRTH of NEXT litter
+# you are preg FOR the 60 days BEFORE that
+# and before the LAST oestrus
+# and BEFORE the next birth actually happens
+
+```
+
+# Pup-escort relationship
+## When cleaning
+```{r}
+
+# join escort column
+group.comp <- group.comp %>%
+  left_join(escort %>% select(pup, escort, daten, strength, confidence), 
+            by = c("indiv" = "pup", "daten" = "daten"))
+
+# join escortee column AND its litter
+group.comp <- group.comp %>%
+  left_join(escort %>% select(pup, litter, escort, daten), 
+            by = c("indiv" = "escort", "daten" = "daten"))
+
+names(group.comp)[names(group.comp) == "pup"] <- "escortee" 
+names(group.comp)[names(group.comp) == "litter"] <- "litter.escorted" 
+
+# ok but now we need to assign "escort" for a specific date
+# based on whether or not you escorted an individual in a litter that ON THE SAME DATE has pups
+# so we need, on this date, does any indiv in litter.escorted also have age_category = pup
+# because that automatically selects I-escorted-a-little + other occasions pups were present
+
+# so need a col for litter.escorted.has.pups = 1 or O
+group.comp <- group.comp %>%
+  group_by(litter.escorted, daten) %>%                # does a given litter on a given day
+  mutate(litter.escorted.has.pups = ifelse(pups.present == "yes", 1, 0)) %>% # have pups
+  ungroup()
+
+# create escorting status for a given DATE
+group.comp <- group.comp %>%
+ mutate(escorting.status = case_when(
+   age <= 90 ~ "escortee", # all pups get escorted before the age of 3 months
+   !is.na(litter.escorted) & litter.escorted.has.pups == 1 ~ "escort"))
+
+test <- group.comp %>%
+  select(indiv, daten, litter.code, escort, escortee, litter.escorted, litter.escorted.has.pups, escorting.status)
+
+
+```
+
+## Pup-assoc escort
+```{r}
+
+who_escort <- escort %>%
+  filter(group == "1B") %>%
+  select(pup, litter, escort, strength, confidence) %>%
+  group_by(pup, litter) %>%
+mutate(escort = escort) %>%
+  ungroup()
+
+# litter codes incomplete, merge in 
+litters_esc_unique <- group.comp %>%
+  group_by(indiv, litter.code) %>%
+  summarise(indiv = first(indiv),
+            litter.code = first(litter.code),
+            .groups = "drop") 
+
+# who_escort <- who_escort %>%
+#  left_join(litters_esc_unique, by = c("pup" = "indiv"))
+
+# ACTUALLY INCOMPLETE IN GROUP.COMP AS WELL! CHECK BACK.
+
+# need to add in individuals who did not have an escort recorded
+indivs_nonesc_unique <- group.comp %>%
+  group_by(indiv, litter.code) %>%
+  summarise(indiv = first(indiv),
+            litter.code = first(litter.code),
+            .groups = "drop") %>%
+rename(pup = indiv) %>%
+rename(litter = litter.code)
+
+# merge back together
+# bringing the who_escort INTO the unique list, because that has everything while who_esc is incomplete
+who_escort2 <- indivs_nonesc_unique %>%
+  left_join(who_escort, by = c("pup", "litter"))
+
+# merge in cleaning score for each 
+# create cleaning successes list
+all_cleaning_for_escorting <- all_cleaning_lh %>%
+  group_by(indiv) %>%
+  summarise(cleaning.successes = sum(engagement),
+            cleaning.opps      = n_distinct(observation.id),
+            cleaning.fails     = cleaning.opps - cleaning.successes,
+            prop.cleaned = cleaning.successes / cleaning.opps,
+                  .groups = "drop")
+
+# merge once for pup cleaning score
+escort_ee_cleaning <- who_escort2 %>%
+  left_join(all_cleaning_for_escorting, by = c("pup" = "indiv")) 
+
+# merge one for escort cleaning score
+escort_ee_cleaning2 <- escort_ee_cleaning %>%
+  left_join(all_cleaning_for_escorting, by = c("escort" = "indiv"),
+                       suffix = c(".pup", ".escort")) 
+
+# there are some duplicates, remove
+escort_ee_cleaning3 <- escort_ee_cleaning2 %>%
+  distinct(escort, pup, .keep_all = TRUE)
+# but some individuals have the same escort twice with different escorting strengths
+# sort by highest strength (1 is highest) and keep only that one 
+# ?slice
+
+escort_ee_cleaning4 <- escort_ee_cleaning2 %>%
+  group_by(escort, pup) %>%
+  slice_min(confidence, n = 1, with_ties = FALSE) %>% 
+  ungroup()
+# with_ties randomly picks one when there's a tie (ie when two rows are exactly the same)
+
+# only ones with escorting strength 1 and confidence 1 
+confident_escorting <- escort_ee_cleaning4 %>%
+  filter(confidence == 1) %>%
+  filter(strength == 1)
+
+```
+
+## Raw data escort
+### Total cleaning score
+```{r}
+library(dplyr)
+library(readr)
+
+# get all pup focals and merge
+all_pup_focals <- list.files(path = "C:/Users/kinyonga/Desktop/All Mongoose Files/Social networks and grooming/Raw escorting data/all_pup_focals", 
+                        pattern = "*.csv", 
+                        full.names = TRUE) %>%
+  lapply(read_csv) %>% 
+  bind_rows 
+
+# select
+all_pup_focals2 <- all_pup_focals %>%
+  select(time, `id-focal-subject`, unique_id) # id-focal-subject = pup
+
+# get all pup focals nearest and merge
+all_pup_focals_nearest <- list.files(path = "C:/Users/kinyonga/Desktop/All Mongoose Files/Social networks and grooming/Raw escorting data/all_pup_focals_nearest", 
+                             pattern = "*.csv", 
+                             full.names = TRUE) %>%
+  lapply(read_csv) %>% 
+  bind_rows 
+
+# select
+all_pup_focals_nearest2 <- all_pup_focals_nearest %>%
+  select(time, `id-nearest`, parent, `id-list-close`) # id-nearest = within 1m? id-list-close = within 2m?, parent = unique ID
+
+# left join
+raw_escorting_data <- all_pup_focals2 %>%
+  left_join(all_pup_focals_nearest2, by = c("unique_id" = "parent"),
+            suffix = c(".pup", ".escort")) %>%
+  rename(focal.pup         = `id-focal-subject`,
+         nearest.neighbour = `id-nearest`,
+         nearby            = `id-list-close`,
+         focal.identifier  = unique_id)
+
+# subset to just 1B
+raw_escorting_data_1B <- raw_escorting_data %>%
+  filter(grepl("B", focal.pup)) %>% # keep only ones which have a B in - put !grepl to remove all with B 
+  filter(!is.na(nearest.neighbour)) %>%
+  mutate(nearby = na_if(nearby, "-1"))
+
+# separate the list of nearbys
+raw_escorting_long <- raw_escorting_data_1B %>%
+  separate_rows(nearby, sep = ":") # this creates an empty column because of the trailing : at the end of each list
+
+# remove duplicates (cannot remove empties because some valid NAs)
+# need to create a column flagging whether "nearby" is blank or not
+raw_escorting_long_clean <- raw_escorting_long %>%
+  mutate(is_blank = !is.na(nearby) & nearby == "") %>% # compute as actually blank true/false rather than NA
+  group_by(across(-c(nearby, is_blank))) %>% # group by every other column except those 2, ie the cols with duplicates
+  filter(!(is_blank & n() > 1)) %>% # delete those duplicated cols if BLANK *and* have more than one row (ie duplicated by the separate)
+  ungroup() %>%
+  select(-is_blank) # then remove the blank column
+
+# now add proportion of a focal an individual spent escorting
+
+# remove the "nearby" individuals, so make distinct based on pup, time and NN
+nearest_neighbour_scans <- raw_escorting_long_clean %>%
+  distinct(focal.pup, time.escort, nearest.neighbour)
+
+# get total escorting proportions
+nearest_neighbour_scans2 <- nearest_neighbour_scans %>%
+  count(focal.pup, nearest.neighbour, name = "scan.successes") %>% # counts number NNs for each pup
+  group_by(focal.pup) %>%
+  mutate(scan.opportunities = sum(scan.successes), # all successes per pup sum to total opps
+         prop.scans.escorted = scan.successes / scan.opportunities,
+         scan.fails = scan.opportunities - scan.successes) %>%
+  ungroup()
+
+# bringing the who_escort INTO the unique list, because that has everything while who_esc is incomplete
+who_escort3 <- indivs_nonesc_unique %>%
+  left_join(nearest_neighbour_scans2, by = c("pup" = "focal.pup"))
+
+# merge in cleaning score for each 
+# create cleaning successes list
+all_cleaning_for_escorting <- all_cleaning_lh %>%
+  group_by(indiv) %>%
+  summarise(cleaning.successes = sum(engagement),
+            cleaning.opps      = n_distinct(observation.id),
+            cleaning.fails     = cleaning.opps - cleaning.successes,
+            prop.cleaned = cleaning.successes / cleaning.opps,
+                  .groups = "drop")
+
+# merge once for pup cleaning score
+nn_cleaning <- who_escort3 %>%
+  left_join(all_cleaning_for_escorting, by = c("pup" = "indiv")) 
+
+# merge once for escort cleaning score
+nn_cleaning2 <- nn_cleaning %>%
+  left_join(all_cleaning_for_escorting, by = c("nearest.neighbour" = "indiv"),
+                       suffix = c(".pup", ".nn")) 
+
+confident_nearest_neighbour <- nn_cleaning2 %>%
+  filter(prop.scans.escorted > 0.1) # only escorts who escorted at least 10% of the time
+# as a cut off for the amount of influence thoy'd have
+
+# then assign quartile cleaning rank
+# lower quartile: value which is 1/4 of the way into the data
+# second quartile = median of the dataset (middle value)
+# upper quartile; value 3/4 of the way in
+# interquartile range is the middle 50%, ie the difference between the 1/4 and 3/4 marks 
+confident_nearest_neighbour <- confident_nearest_neighbour %>%
+  mutate(interquartile.pup = ntile(prop.cleaned.pup, 4),
+         interquartile.nn  = ntile(prop.cleaned.nn, 4))
+
+IQR(confident_nearest_neighbour$prop.cleaned.nn, na.rm =TRUE)
+IQR(confident_nearest_neighbour$prop.cleaned.pup, na.rm =TRUE)
+
+# then need to collapse to one score per pup
+# so get mean of its escorts' cleaning scores
+# and filter so only indivs which have a cleaning score + have known escort
+
+pup_level <- confident_nearest_neighbour %>%
+  filter(prop.cleaned.pup > 0) %>% 
+  filter(prop.cleaned.nn > 0) %>%
+  filter(!nearest.neighbour == "Name not found") %>%
+  group_by(pup) %>%
+  summarise(prop.cleaned.pup = first(prop.cleaned.pup),
+            mean.nn.cleaned  = weighted.mean(prop.cleaned.nn, w = prop.scans.escorted, na.rm = TRUE),
+                  .groups = "drop") %>%
+  mutate(interquartile.pup = ntile(prop.cleaned.pup, 4),
+         interquartile.nn  = ntile(mean.nn.cleaned, 4))
+
+# model
+nn_cleaning_rank <- glm(prop.cleaned.pup ~ mean.nn.cleaned,
+                        family = quasibinomial,  # or beta regression
+                        data = pup_level)
+summary(nn_cleaning_rank)
+
+cor.test(pup_level$prop.cleaned.pup, pup_level$mean.nn.cleaned) # no diff with correlation
+
+t.test(pup_level$interquartile.pup, pup_level$interquartile.nn) # no diff with ranks
+
+```
+
+
+### Cleaning score post pup dob
+*The cleaning score of the escort comprised only of successes and fails after its escortee was born.*
+```{r}
+
+library(dplyr)
+library(readr)
+
+# get all pup focals and merge
+all_pup_focals <- list.files(path = "C:/Users/kinyonga/Desktop/All Mongoose Files/Social networks and grooming/Raw escorting data/all_pup_focals", 
+                        pattern = "*.csv", 
+                        full.names = TRUE) %>%
+  lapply(read_csv) %>% 
+  bind_rows 
+
+# select
+all_pup_focals2 <- all_pup_focals %>%
+  select(time, `id-focal-subject`, unique_id) # id-focal-subject = pup
+
+# get all pup focals nearest and merge
+all_pup_focals_nearest <- list.files(path = "C:/Users/kinyonga/Desktop/All Mongoose Files/Social networks and grooming/Raw escorting data/all_pup_focals_nearest", 
+                             pattern = "*.csv", 
+                             full.names = TRUE) %>%
+  lapply(read_csv) %>% 
+  bind_rows 
+
+# select
+all_pup_focals_nearest2 <- all_pup_focals_nearest %>%
+  select(time, `id-nearest`, parent, `id-list-close`) # id-nearest = within 1m? id-list-close = within 2m?, parent = unique ID
+
+# left join
+raw_escorting_data <- all_pup_focals2 %>%
+  left_join(all_pup_focals_nearest2, by = c("unique_id" = "parent"),
+            suffix = c(".pup", ".escort")) %>%
+  rename(focal.pup         = `id-focal-subject`,
+         nearest.neighbour = `id-nearest`,
+         nearby            = `id-list-close`,
+         focal.identifier  = unique_id)
+
+# subset to just 1B
+raw_escorting_data_1B <- raw_escorting_data %>%
+  filter(grepl("B", focal.pup)) %>% # keep only ones which have a B in - put !grepl to remove all with B 
+  filter(!is.na(nearest.neighbour)) %>%
+  mutate(nearby = na_if(nearby, "-1"))
+
+# separate the list of nearbys
+raw_escorting_long <- raw_escorting_data_1B %>%
+  separate_rows(nearby, sep = ":") # this creates an empty column because of the trailing : at the end of each list
+
+# remove duplicates (cannot remove empties because some valid NAs)
+# need to create a column flagging whether "nearby" is blank or not
+raw_escorting_long_clean <- raw_escorting_long %>%
+  mutate(is_blank = !is.na(nearby) & nearby == "") %>% # compute as actually blank true/false rather than NA
+  group_by(across(-c(nearby, is_blank))) %>% # group by every other column except those 2, ie the cols with duplicates
+  filter(!(is_blank & n() > 1)) %>% # delete those duplicated cols if BLANK *and* have more than one row (ie duplicated by the separate)
+  ungroup() %>%
+  select(-is_blank) # then remove the blank column
+
+# now add proportion of a focal an individual spent escorting
+
+# remove the "nearby" individuals, so make distinct based on pup, time and NN
+nearest_neighbour_scans <- raw_escorting_long_clean %>%
+  distinct(focal.pup, time.escort, nearest.neighbour)
+
+# get total escorting proportions
+nearest_neighbour_scans2 <- nearest_neighbour_scans %>%
+  count(focal.pup, nearest.neighbour, name = "scan.successes") %>% # counts number NNs for each pup
+  group_by(focal.pup) %>%
+  mutate(scan.opportunities = sum(scan.successes), # all successes per pup sum to total opps
+         prop.scans.escorted = scan.successes / scan.opportunities,
+         scan.fails = scan.opportunities - scan.successes) %>%
+  ungroup()
+
+## ------------------------- ##
+##  here's where it changes  ##
+## ------------------------- ##
+# bring in birth dates so can look only at escort cleaning events AFTER pup birth
+pup_birthdays <- group.comp %>%
+  distinct(indiv, dob) %>%
+  rename(focal.pup = indiv,
+         pup.dob = dob)
+
+# collapse scans down to unique pup-neighbour pairs (with dob) BEFORE joining cleaning data
+nns_with_dobs <- nearest_neighbour_scans %>%
+  left_join(pup_birthdays, by = "focal.pup") %>%
+  distinct(focal.pup, nearest.neighbour, pup.dob)   # one row per dyad — no time.escort
+
+# then join in the cleaning data once for pup
+cleaning_nns_dobs <- nns_with_dobs %>%
+ left_join(all_cleaning_lh %>% select (indiv, daten, observation.id,  opportunities, successes, fails, engagement),
+           by = c("focal.pup" = "indiv"))
+
+cleaning_nns_dobs2 <- cleaning_nns_dobs %>%
+  left_join(all_cleaning_lh %>% select (indiv, daten, observation.id, opportunities, successes, fails, engagement),
+            by = c("nearest.neighbour" = "indiv", "observation.id", "daten"),
+            suffix = c(".pup", ".nn")) 
+
+# then create successes etc
+cleaning_nn <- cleaning_nns_dobs2 %>%
+  filter(daten > pup.dob + 30) # date of obs = after pup's emergence
+  
+cleaning_nn2 <- cleaning_nn %>%
+group_by(focal.pup, nearest.neighbour) %>%
+  
+  summarise(cleaning.successes.postdob = sum(successes.nn),
+            cleaning.opps.postdob = sum(opportunities.nn),
+            cleaning.fails.postdob = sum(fails.nn),
+            prop.cleaned.postdob = cleaning.successes.postdob / cleaning.opps.postdob,
+            
+            cleaning.successes.pup = sum(successes.pup),
+            cleaning.opps.pup = sum(opportunities.pup),
+            cleaning.fails.pup = sum(fails.pup),
+            prop.cleaned.pup = cleaning.successes.pup / cleaning.opps.pup,
+                    .groups = "drop")
+
+# then need to collapse to one score per pup
+# so get mean of its escorts' cleaning scores
+# and filter so only indivs which have a cleaning score + have known escort
+
+pup_level2 <- cleaning_nn2 %>%
+  filter(prop.cleaned.pup > 0) %>% 
+  filter(prop.cleaned.postdob > 0) %>%
+  filter(!nearest.neighbour == "Name not found") %>%
+  left_join(nearest_neighbour_scans2, by = c("focal.pup", "nearest.neighbour")) %>%
+  group_by(focal.pup) %>%
+  summarise(prop.cleaned.pup = first(prop.cleaned.pup),
+            mean.nn.cleaned  = weighted.mean(prop.cleaned.postdob, w = prop.scans.escorted, na.rm = TRUE),
+                  .groups = "drop") %>%
+  mutate(interquartile.pup = ntile(prop.cleaned.pup, 4),
+         interquartile.nn  = ntile(mean.nn.cleaned, 4))
+
+# model
+nn_cleaning_rank <- glm(prop.cleaned.pup ~ mean.nn.cleaned,
+                        family = quasibinomial,  # or beta regression
+                        data = pup_level2)
+summary(nn_cleaning_rank)
+
+cor.test(pup_level2$prop.cleaned.pup, pup_level2$mean.nn.cleaned) # no diff with correlation
+
+t.test(pup_level2$interquartile.pup, pup_level2$interquartile.nn) # no diff with ranks
+
 
 ```
 
 # Nat hist data
-
 ## Pups on
 
 ```{r pups on}
@@ -642,7 +1724,7 @@ mean(all_cleaning_overlap_bout$n.simultaneous
 ```{r initiator}
 
 # get who initiates a session, to answer if ever a pup
-pups_initiator <- all_cleaning_lh %>%
+all_cleaning_lh_with_start <- all_cleaning_lh %>%
   group_by(observation.id) %>% # group by obs ID first
   filter(min(on.timecode, na.rm = TRUE) > 1) %>% # then filter to only obs where we have the start
   mutate(min.timecode = min(on.timecode, na.rm = TRUE), # create column for min timecode
@@ -653,14 +1735,14 @@ pups_initiator <- all_cleaning_lh %>%
 
 # get 20 random observations where pups are present
 set.seed(111)
-random_initiate_obs <- pups_initiator %>%
+random_initiate_obs <- all_cleaning_lh_with_start %>%
   filter(pups.present == "yes") %>%
   distinct(observation.id) %>%
   slice_sample(n = 20) %>%
   pull(observation.id)
 
 # number of times pups initiate
-pups_initiator %>%
+all_cleaning_lh_with_start %>%
   filter(observation.id %in% random_initiate_obs) %>% # filter for obs which were selected in random_pups_obs
   summarise(total.sessions = n_distinct(observation.id), 
             pup.initiator  = n_distinct(observation.id[role == "initiator" & age_category == "pup"]),
@@ -668,7 +1750,7 @@ pups_initiator %>%
 # out of 50 sessions, initiate once (2% of time)
 
 # see who initiated, age, and how many times
-pups_initiator %>%
+all_cleaning_lh_with_start %>%
   filter(role == "initiator", age_category == "pup") %>%
   group_by(indiv, date, age, age_category, observation.id) %>%
   summarise(n.initiations = n(), 
@@ -677,14 +1759,233 @@ pups_initiator %>%
 # BF1151 on 00436.mp4 - not initiator, other mongooses on; this video is a follow-on of an in-progress observation
 # BF1149 on 00036 (2).MTS.mp4 - not initiator, on with other mongoose with same time code
 
-
 # get table for all age categories
-table(pups_initiator$age_category[pups_initiator$role == "initiator"]) 
+table(all_cleaning_lh_with_start$age_category[all_cleaning_lh_with_start$role == "initiator"]) 
 
 ```
 
-# Pups and litters per month
+## Rank order for first time on
+*For first join, not includin if you leave and return.*
 
+```{r}
+
+# get all_cleaning_lh_with_start
+# filter by bout = 1, ie first time you got on
+# group by observation and indiv
+# sort by on timecode in ascending order
+# then according to timecode, assign rank 
+
+all_cleaning_lh_with_start2 <- all_cleaning_lh_with_start %>%
+  filter(bout.number == 1) %>%
+  group_by(observation.id, daten) %>%
+  mutate(rank.on = min_rank(on.timecode)) %>%
+  ungroup()
+
+
+```
+
+### Rank order with rejoins
+
+```{r}
+
+# get all_cleaning_lh_with_start
+# filter by bout = 1, ie first time you got on
+# group by observation and indiv
+# sort by on timecode in ascending order
+# then according to timecode, assign rank 
+
+all_cleaning_lh_with_start3 <- all_cleaning_lh_with_start %>%
+  filter(bout.number > 0) %>%
+  group_by(observation.id, daten) %>%
+  mutate(rank.on = min_rank(on.timecode)) %>%
+  ungroup()
+
+# checking that worked
+all_cleaning_lh_with_start4 <- all_cleaning_lh_with_start3 %>%
+  select(observation.id, indiv, on.timecode, off.timecode, rank.on, role) %>%
+    group_by(observation.id) %>%
+  arrange(on.timecode) %>%
+    ungroup()
+
+```
+
+### Delay between indivs on
+*How much time elapses between an individual on and then the subsequent on?*
+
+```{r}
+
+# so we take all_cleaning_lh_with_start3
+# and we group by obs id
+# mutate to create a col for time.elapsed
+# which is seconds difference between off.timecode for 1 and on.timecode for 2
+# maybe need to do a lead or something? 
+# so it's on 1 | off 1 | on 2 | off 2 in the same row
+# then off 1 - on 2, eg 3 - 6 =
+# or on 2 - off 1
+
+
+all_cleaning_lh_with_start5 <- all_cleaning_lh_with_start4 %>%
+  arrange(observation.id, on.timecode) %>%
+  group_by(observation.id) %>% 
+  mutate(next.rank.on = lead(rank.on), # just add all of them so can check by eye they match up 
+         next.indiv.on = lead(indiv), 
+         next.time.on = lead(on.timecode),
+         time.since.previous = next.time.on - off.timecode,
+         time.since.start = on.timecode - on.timecode[role == "initiator"]) %>% # then add time elapsed since start
+  ungroup()
+
+# some will be negative but that's because they get on before the previous individual got off
+# e.g. time elapsed = -19, that means you got on 19 s before your predecessor got off
+
+
+```
+
+## Warthog age and sex
+```{r }
+
+hogs_present <- all_cleaning %>%
+  filter(grepl("W", indiv)) %>%
+  distinct(observation.id, indiv, daten) %>%
+  rename(warthog.id = indiv)
+
+hogs_cleaned <- all_cleaning %>%
+  filter(grepl("W", comment) & behaviour == "On/Off") %>%
+  distinct(observation.id, comment, daten) %>%
+  rename(warthog.id = comment) %>% 
+  mutate(cleaned = 1) # add "cleaned" column
+
+# fix comments
+hogs_cleaned$warthog.id[hogs_cleaned$warthog.id == "WMA1, unmarked, but seems to be narrated as BM1163"] <- "WMA1"
+hogs_cleaned$warthog.id[hogs_cleaned$warthog.id == "WMA1\nassumed \"off\", can't see"] <- "WMA1"
+hogs_cleaned$warthog.id[hogs_cleaned$warthog.id == "WJ1 - unsure if off warthog, but goes out of frame"] <- "WJ1"
+hogs_cleaned$warthog.id[hogs_cleaned$warthog.id == "WMA1, accompanied by BM1210"] <- "WMA1"
+hogs_cleaned$warthog.id[hogs_cleaned$warthog.id == "WFA2\ndifficult to see, but having traced back think this is earliest can detect this individual"] <- "WFA2"
+hogs_cleaned$warthog.id[hogs_cleaned$warthog.id == "it followed! WFA1"] <- "WFA1"
+hogs_cleaned$warthog.id[hogs_cleaned$warthog.id == "WFS2, lots of playing though"] <- "WFS2"
+hogs_cleaned$warthog.id[hogs_cleaned$warthog.id == "unmarked pup, WMA1"] <- "WMA1"
+hogs_cleaned$warthog.id[hogs_cleaned$warthog.id == "WMA1, following BM1045 but he does not get on"] <- "WMA1"
+hogs_cleaned$warthog.id[hogs_cleaned$warthog.id == "WMA1, misdescribed as 1041"] <- "WMA1"
+hogs_cleaned$warthog.id[hogs_cleaned$warthog.id == "arrives with BM1015, leaves with BM1002, WFA1"] <- "WFA1"
+hogs_cleaned$warthog.id[hogs_cleaned$warthog.id == "WMA1\n\nis the initial BM1077 correct, or is it also BM1107?"] <- "WMA1"
+hogs_cleaned$warthog.id[hogs_cleaned$warthog.id == "WMA1 \nsits next to it, grooming"] <- "WMA1"
+hogs_cleaned$warthog.id[hogs_cleaned$warthog.id == "WMA1 \n\nback on after grooming"] <- "WMA1"
+hogs_cleaned$warthog.id[hogs_cleaned$warthog.id == "WFA1\n\njust grooming now"] <- "WFA1"
+hogs_cleaned$warthog.id[hogs_cleaned$warthog.id == "WFS1 shakes her off"] <- "WFS1"
+hogs_cleaned$warthog.id[hogs_cleaned$warthog.id == "WMS1, distracted by BM1080"] <- "WMS1"
+hogs_cleaned$warthog.id[hogs_cleaned$warthog.id == "WMS1, harrassed by BF1126"] <- "WMS1"
+hogs_cleaned$warthog.id[hogs_cleaned$warthog.id == "WJ1\n\nunsure whether BM1096 or BM1116"] <- "WJ1"
+hogs_cleaned$warthog.id[hogs_cleaned$warthog.id == "WFA1\n\nunsure whether BM1096 or BM1116"] <- "WFA1"
+hogs_cleaned$warthog.id[hogs_cleaned$warthog.id == "unsure whether BM1096 or BM1116\n\nWFA1"] <- "WFA1"
+hogs_cleaned$warthog.id[hogs_cleaned$warthog.id == "OR 1101\n\nWFA1"] <- "WFA1"
+hogs_cleaned$warthog.id[hogs_cleaned$warthog.id == "or 1101\n\nWJ1"] <- "WJ1"
+hogs_cleaned$warthog.id[hogs_cleaned$warthog.id == "off WFA1"] <- "WFA1"
+
+# use this to see how R views the comments, as \n is hidden
+hogs_cleaned$warthog.id[grepl("difficult", hogs_cleaned$warthog.id)]
+
+# merge
+unique_hogs <- hogs_present %>%
+  left_join(hogs_cleaned, by = c("observation.id", "warthog.id", "daten")) %>%
+  mutate(cleaned = replace_na(cleaned, 0))
+
+# add sex and age category
+unique_hogs2 <- unique_hogs %>%
+  mutate(
+         age = case_when(
+    grepl("WJ", warthog.id) ~ "juvenile",
+    grepl("WFS|WMS", warthog.id) ~ "subadult",
+    grepl("WFA|WMA", warthog.id) ~ "adult"),
+          sex = case_when(
+    grepl("WF", warthog.id) ~ "female",
+    grepl("WM", warthog.id) ~ "male"))
+
+## ____________________________ ##
+## for age
+# subset to obs which have a juv present
+unique_hogs_piglets_present <- unique_hogs2 %>%
+  group_by(observation.id) %>%
+  filter(any(grepl("WJ", warthog.id))) %>%
+  ungroup()
+
+n_distinct(unique_hogs_piglets_present$observation.id) # 29
+ 
+# model for age
+hog_age <- glmer(cleaned ~ age + (1 | daten),
+                     family = binomial,
+                     data = unique_hogs_piglets_present)
+summary(hog_age)
+
+predict_response(hog_age, "age [adult, subadult, juvenile]")
+# piglets cleaned 27% of the time
+
+# package to obtain R2
+library(performance)
+r2(hog_age) 
+# conditional: 0.135
+# marginal: 0.080
+r.squaredGLMM(hog_age)
+
+## ____________________________ ##
+## for sex
+# get 100 random observation ids 
+set.seed(678)
+sampled_obs <- sample(unique(unique_hogs2$observation.id), 100)
+
+# check
+n_distinct(random_hogs_for_model$observation.id) # 100
+
+random_hogs_for_model <- unique_hogs2 %>%
+  filter(observation.id %in% sampled_obs)
+
+# model for sex
+hog_sex <- glmer(cleaned ~ sex + (1 | daten),
+                     family = binomial,
+                     data = random_hogs_for_model)
+summary(hog_sex)
+
+# R citation
+citation("adehabitatHR")
+version$version.string
+
+write.csv(unique_hogs2, "C:/Users/kinyonga/Desktop/All Mongoose Files/all the draft documents in one place/Natural history paper/data for figshare/warthog_age_sex.csv", row.names=FALSE)
+
+warthog_age_sex <- read.csv("C:/Users/kinyonga/Desktop/All Mongoose Files/all the draft documents in one place/Natural history paper/data for figshare/warthog_age_sex.csv", header = T, stringsAsFactors = F)
+
+
+```
+
+# Session length
+```{r}
+
+set.seed(123)
+random_sessions <- sample(unique(all_cleaning_lh$observation.id), 100)
+
+random_sessions_length <- all_cleaning_lh %>%
+  filter(observation.id %in% random_sessions)
+
+# check
+n_distinct(random_sessions_length$observation.id) # 100
+
+range(random_sessions_length$observation.duration) # 2.96 - 595.84
+595.84 / 60
+median(random_sessions_length$observation.duration) # 154.96
+
+
+random_sessions_length2 <- random_sessions_length %>%
+  filter(indiv.session.duration > 1)
+range(random_sessions_length2$indiv.session.duration)
+
+median(random_sessions_length2$indiv.session.duration)
+
+mean(random_sessions_length$total.cleaners, na.rm = TRUE) # 5
+
+
+
+
+```
+
+
+# Pups and litters per month
 ```{r pups and litters per pack}
 
 # use start.end as this has all packs and BORN codes
@@ -1008,541 +2309,4 @@ print(plot4)  # print the plot
 # close the Graphics Device
 dev.off()
 
-
-
 ```
-
-# Get mean weight for last 30 days
-
-*Note: there are some erroneous weight measurements, e.g. extra 0s...*
-
-*Note that the weights do not always change - e.g. only one weight in the last 30 days, and NaNs if no weight recorded.*
-
-```{r weights}
-
-weights.1B <- read.csv("C:/Users/kinyonga/Desktop/All Mongoose Files/Admin/weights_1B_2005-2026.csv", header=T, stringsAsFactors=F)
-
-# lowercase
-names(weights.1B)<-tolower(names(weights.1B)) 
-
-weights.1B$daten <- as.numeric(weights.1B$daten)
-group.comp$daten <- as.numeric(group.comp$daten)
-
-# misnamed indivs
-weights.1B$indiv[weights.1B$indiv == "BM1066"] <- "BF1066" 
-weights.1B$indiv[weights.1B$indiv == "BF1O66"] <- "BF1066" 
-weights.1B$indiv[weights.1B$indiv == "BF1O67"] <- "BF1067" 
-weights.1B$indiv[weights.1B$indiv == "BF1O69"] <- "BF1069" 
-weights.1B$indiv[weights.1B$indiv == "BM1O96"] <- "BM1096" 
-weights.1B$indiv[weights.1B$indiv == "BFF1102"] <- "BF1102" 
-weights.1B$indiv[weights.1B$indiv == "BM,1168"] <- "BM1168" 
-weights.1B$indiv[weights.1B$indiv == "BM1020"] <- "BF1020" 
-weights.1B$indiv[weights.1B$indiv == "BM1019"] <- "BM1022"
-weights.1B$indiv[weights.1B$indiv == "BM1017"] <- "BM1021"
-
-# group.comp is  made of all the indivs alive on the sample.dates
-for (i in 1:length(group.comp$indiv)){ 
-  group.comp$mean.weight [i] <- mean(weights.1B$weight[which(weights.1B$indiv == group.comp$indiv[i] 
-                        # for each individual in group comp, gets mean weight matches indivs in WEIGHTS with those in GROUP.COMP
-                                  & weights.1B$daten<=group.comp$daten[i] 
-                        # ditto but then filters for date of interest and before
-                                  & weights.1B$daten>group.comp$daten[i]-30)]) 
-  # for 30 days before date of interest, using info in the weights dataset and sending to the relevant date in group.comp, which in turn uses the dates in sample.dates
-}
-
-```
-
-# Habituation weight data
-
-```{r assign boldness score}
-
-# to remove specific individual:
-# weights.1B <- weights.1B[weights.1B$indiv != "BM999", ] # has no end date
-
-# some indivs have more weights listed than weighing opps (ie dates)
-# some may have been weighed twice on one day by mistake
-# so need to only look at first weight/session
-
-# remove duplicate entries for individuals on the same date
-weights.unique <- weights.1B[!duplicated(weights.1B[, c("indiv", "daten")]), ] # the ! removes duplicates
-any(duplicated(weights.unique[, c("indiv", "daten")]))  # should be FALSE if no duplicates left
-
-# total weighing events across lifespan
-weigh.events <- as.data.frame(table(weights.unique$indiv)) # creates a new dataframe
-names(weigh.events) <- c("indiv", "total.weigh.events") # two columns, with ID and number of weighings per individual
-
-# adds birth and em/death for each individual 
-# NEED TO CHECK RESTARTS & NAMES THOUGH!
-weigh.events$start.dates<-start.end$birth.daten[match(weigh.events$indiv, start.end$indiv)] # add dob
-weigh.events$end.dates<-start.end$end.daten[match(weigh.events$indiv, start.end$indiv)] # add dod/emm
-
-# some NAs in birth date are messing things up - check who and why
-sum(is.na(weigh.events$start.dates))
-print(weigh.events[is.na(weigh.events$start.dates), c("indiv", "start.dates", "end.dates")])
-
-# now need to see how many of the unique weighing dates occur within an individual's life
-# make a list of the unique dates from original weight data
-unique.weigh.dates <- sort(unique(weights.1B$daten)) 
-
-for (i in 1: nrow(weigh.events))  {
-  weigh.events$total.opportunities[i] <- length(
-                          unique.weigh.dates[unique.weigh.dates >= weigh.events$start.dates[i] &
-                                             unique.weigh.dates <= weigh.events$end.dates[i]])
-}
-
-# get rid of NAs
-# weigh.events.clean <- na.omit(weigh.events[, c("start.dates", "end.dates", "indiv", "total.weigh.events")])
-
-
-# create a column to show proportion of weighing events each individual had
-weigh.events$prop.weighed <- weigh.events$total.weigh.events / weigh.events$total.opportunities
-
-# we don't want anyone who is above 1 or below 0
-# ie weighed more often than possible or less than possible
-weigh.events %>%
-  filter(prop.weighed > 1) # BF1161 is infinite for prop.weighed
-
-weigh.events %>%
-  filter(prop.weighed < 0) # none
-
-# view which indivs are the issues
-weigh.events$indiv[weigh.events$prop.weighed > 1] # originally was BM1068
-weigh.events$indiv[weigh.events$prop.weighed < 0]
-
-# diagnose the issue
-print(weigh.events[weigh.events$prop.weighed > 1, c("indiv", "total.weigh.events", "total.opportunities", "start.dates", "end.dates")])
-# BM1068 died Aug 2025 but weight data has somehow incorrectly been recorded for it since
-
-# force weight opportunities to end at death date
-weights.unique <- weights.unique %>%
-  filter(!(indiv == "BM1068" & daten > 45881))
-
-# now re-run from weigh.events <- as.data.frame(table(weights.unique$indiv))
-# up to print(weigh.events...)
-
-# merge in columns
-group.comp$prop.weighed<-weigh.events$prop.weighed[match(group.comp$indiv, weigh.events$indiv)]
-
-group.comp$weigh.successes<-weigh.events$total.weigh.events[match(group.comp$indiv, weigh.events$indiv)]
-group.comp$weigh.opps<-weigh.events$total.opportunities[match(group.comp$indiv, weigh.events$indiv)]
-group.comp$weigh.fails <- group.comp$weigh.opps - group.comp$weigh.successes
-
-
-```
-
-## Early life habituation data
-
-*Based on weighing opps in first 6 months of life.*
-
-```{r early life boldness}
-
-# 6 month cutoff in days
-six.months <- 182
-
-# or first year 
-one.year <- 365
-
-# already added start and end dates to weigh.events above
-# then create a 6-month cap: earliest of birth + 182 days, or actual end date if earlier
-weigh.events$end.dates.earlylife <- pmin(weigh.events$start.dates + six.months, 
-                                        weigh.events$end.dates, 
-                                        na.rm = TRUE)
-
-# for one year
-weigh.events$end.dates.earlylife1yr <- pmin(weigh.events$start.dates + one.year, 
-                                            weigh.events$end.dates, 
-                                            na.rm = TRUE)
-  
-# count successes within first 6 months only
-for (i in 1:nrow(weigh.events)) {
-  weigh.events$total.weigh.events.earlylife[i] <- sum(
-    weights.unique$indiv == weigh.events$indiv[i] &
-      weights.unique$daten >= weigh.events$start.dates[i] &
-      weights.unique$daten <= weigh.events$end.dates.earlylife[i])
-  }
-
-# successes for first year
-for (i in 1:nrow(weigh.events)) {
-  weigh.events$total.weigh.events.earlylife1yr[i] <- sum(
-    weights.unique$indiv == weigh.events$indiv[i] &
-      weights.unique$daten >= weigh.events$start.dates[i] &
-      weights.unique$daten <= weigh.events$end.dates.earlylife1yr[i],
-    na.rm = TRUE)
-}
-
-# count OPPORTUNITIES within first 6 months only
-for (i in 1:nrow(weigh.events)) {
-  weigh.events$total.opportunities.earlylife[i] <- length(
-    unique.weigh.dates[unique.weigh.dates >= weigh.events$start.dates[i] &
-                         unique.weigh.dates <= weigh.events$end.dates.earlylife[i]])
-  }
-
-# opportunities for first year
-for (i in 1:nrow(weigh.events)) {
-  weigh.events$total.opportunities.earlylife1yr[i] <- length(
-    unique.weigh.dates[unique.weigh.dates >= weigh.events$start.dates[i] &
-                         unique.weigh.dates <= weigh.events$end.dates.earlylife1yr[i]])
-}
-
-# get proportions 
-weigh.events$prop.weighed.earlylife <- weigh.events$total.weigh.events.earlylife / weigh.events$total.opportunities.earlylife
-
-# for first year 
-weigh.events$prop.weighed.earlylife1yr <- weigh.events$total.weigh.events.earlylife1yr / weigh.events$total.opportunities.earlylife1yr
-
-# match according to indiv to put in group.comp
-group.comp$prop.weighed.earlylife     <- weigh.events$prop.weighed.earlylife[match(group.comp$indiv, weigh.events$indiv)]
-
-group.comp$weigh.successes.earlylife  <- weigh.events$total.weigh.events.earlylife[match(group.comp$indiv, weigh.events$indiv)]
-
-group.comp$weigh.opps.earlylife       <- weigh.events$total.opportunities.earlylife[match(group.comp$indiv, weigh.events$indiv)]
-
-group.comp$weigh.fails.earlylife      <- group.comp$weigh.opps.earlylife - group.comp$weigh.successes.earlylife
-
-# for first year 
-group.comp$prop.weighed.earlylife1yr     <- weigh.events$prop.weighed.earlylife1yr[match(group.comp$indiv, weigh.events$indiv)]
-
-group.comp$weigh.successes.earlylife1yr  <- weigh.events$total.weigh.events.earlylife1yr[match(group.comp$indiv, weigh.events$indiv)]
-
-group.comp$weigh.opps.earlylife1yr       <- weigh.events$total.opportunities.earlylife1yr[match(group.comp$indiv, weigh.events$indiv)]
-
-group.comp$weigh.fails.earlylife1yr      <- group.comp$weigh.opps.earlylife1yr - group.comp$weigh.successes.earlylife1yr
-
-```
-
-# Babysitting score
-
-## Babysitting across all date opportunities
-
-```{r babysitting dates}
-
-babysit <- read.csv("C:/Users/kinyonga/Desktop/Leela/Long and short-term cleaning/babysitting_2005-2026.csv", header=T, stringsAsFactors=F) 
-names(babysit)<-tolower(names(babysit)) # makes lowercase
-
-# remove duplicate entries for individuals on the same date
-babysit.unique <- babysit[!duplicated(babysit[, c("bs", "daten")]), ] # the ! removes duplicates
-any(duplicated(babysit.unique[, c("bs", "daten")]))  # should be FALSE if no duplicates left
-
-# total babysitting events across lifespan
-bs.events <- as.data.frame(table(babysit.unique$bs)) # creates a new dataframe
-names(bs.events) <- c("bs", "total.bs.events") # two columns, with number of babysittings per individual
-
-# adds birth and em/death for each individual (NEED TO CHECK RESTARTS & NAMES THOUGH)
-bs.events$start.dates<-start.end$birth.daten[match(bs.events$bs,start.end$indiv)] # add dob
-bs.events$end.dates<-start.end$end.daten[match(bs.events$bs,start.end$indiv)] # add dod/emm
-
-# now need to see how many of the unique dates occur within an individual's life
-# a list of unique weigh dates
-unique.bs.dates <- sort(unique(babysit$daten)) # makes a list of the unique dates from original weight data
-
-for (i in 1:nrow(bs.events)) {
-  bs.events$total.opportunities[i] <- length(unique.bs.dates[
-                                      unique.bs.dates >= bs.events$start.dates[i] &
-                                      unique.bs.dates <= bs.events$end.dates[i]])}
-
-bs.events_clean <- na.omit(bs.events[, c("start.dates", "end.dates", "bs", "total.bs.events" )])
-
-# creates a column to show proportion of weighing events each individual had
-bs.events$prop.babysat <- bs.events$total.bs.events / bs.events$total.opportunities
-bs.events$prop.babysat > 1 # hm we need to remove BM143, had 0 opps so is returning inf
-# fyi bs.events$prop.babysat[bs.events$prop.babysat > 1] shows the results
-print(bs.events$prop.babysat < 0)
-
-bs.events <- bs.events[-202, ] # removes row 202
-
-## assign 0 if NA opportunities
-bs.events$total.opportunities[is.na(bs.events$total.opportunities)] <- 0
-
-group.comp$prop.bs.help.dates<-bs.events$prop.babysat[match(group.comp$indiv, bs.events$bs)]
-group.comp$bs.successes.dates<-bs.events$total.bs.events[match(group.comp$indiv, bs.events$bs)]
-group.comp$bs.opps.dates<-bs.events$total.opportunities[match(group.comp$indiv, bs.events$bs)]
-
-```
-
-## Babysitting across all litter opportunities
-
-```{r babysitting litters}
-
-# pulls over unique babysitter-litter combos from the original babysitting data
-unique.bs.litters <- unique(babysit[, c("bs", "litter.code")])
-
-# counts how many unique litters each individual ever babysat
-bslitters <- as.data.frame(table(unique.bs.litters$bs)) # makes a new dataframe with unique babysitters
-names(bslitters) <- c("indiv", "litters.babysat") # adds the litters
-
-# brings over the first date for each litter
-babysit.dates <- babysit[!duplicated(babysit$litter.code), c("litter.code", "daten")]
-
-# adds birth and em/death for each individual (NEED TO CHECK RESTARTS & NAMES THOUGH)
-bslitters$start.date<-start.end$birth.daten[match(bslitters$indiv, start.end$indiv)]
-bslitters$end.date<-start.end$end.daten[match(bslitters$indiv, start.end$indiv)]
-
-# total opportunities = total number of litters
-for (i in 1:nrow(bslitters)) {
-  if (is.na(bslitters$start.date[i]) | is.na(bslitters$end.date[i])) {
-    bslitters$total.opps[i] <- NA # this NA can also be changed to 0 if I don't want NAs
-  } else {
-    bslitters$total.opps[i] <- length(babysit.dates$litter.code[
-      babysit.dates$daten >= (bslitters$start.date[i] + 365) &
-        babysit.dates$daten <= bslitters$end.date[i]])
-  }
-}
-
-## assign 0 if NA opportunities
-bslitters$total.opps[is.na(bslitters$total.opps)] <- 0
-
-# creates a column to show proportion of babysitting events each individual engaged in
-bslitters$prop.litters.babysat <- bslitters$litters.babysat / bslitters$total.opps
-
-# merging total proportion of litters babysat, bs successes, bs opps/trials
-group.comp$prop.bs.help.litters<-bslitters$prop.litters.babysat[match(group.comp$indiv,bslitters$indiv)]
-group.comp$bs.successes.litters<-bslitters$litters.babysat[match(group.comp$indiv,bslitters$indiv)]
-group.comp$bs.opps.litters<-bslitters$total.opps[match(group.comp$indiv,bslitters$indiv)]
-
-```
-
-# Escorting score
-
-*This looks at escorting in individuals > 12 months, cf Sanderson et al 2015.*
-
-## Escorting across all date opportunities
-
-```{r escorting dates}
-escort <- read.csv("C:/Users/kinyonga/Desktop/Leela/Long and short-term cleaning/escorting_2005-2026.csv", header=T, stringsAsFactors=F) 
-names(escort)<-tolower(names(escort)) # makes lowercase
-
-# remove duplicate entries for individuals on the same date
-escort.unique <- escort[!duplicated(escort[, c("escort", "daten")]), ] # the ! removes duplicates
-any(duplicated(escort.unique[, c("escort", "daten")]))  # should be FALSE if no duplicates left
-
-# total escorting events across lifespan
-esc.events <- as.data.frame(table(escort.unique$escort)) # creates a new dataframe
-names(esc.events) <- c("escort", "total.esc.events") # two columns, with number of escortings per individual
-
-# adds birth and em/death for each individual (NEED TO CHECK RESTARTS & NAMES THOUGH)
-esc.events$start.dates<-start.end$birth.daten[match(esc.events$escort,start.end$indiv)] # add dob
-esc.events$end.dates<-start.end$end.daten[match(esc.events$escort,start.end$indiv)] # add dod/emm
-
-# now need to see how many of the unique dates occur within an individual's life
-unique.esc.dates <- sort(unique(escort$daten)) # makes a list of the unique dates from original esc data
-
-for (i in 1:nrow(esc.events)) {
-  esc.events$total.opportunities[i] <- length(unique.esc.dates[
-                                                            unique.esc.dates >= esc.events$start.dates[i] &
-                                                            unique.esc.dates <= esc.events$end.dates[i]])
-}
-
-esc.events <- na.omit(esc.events[, c("start.dates", "end.dates", "escort", "total.esc.events", "total.opportunities" )])
-
-## assign 0 if NA opportunities
-esc.events$total.opportunities[is.na(esc.events$total.opportunities)] <- 0
-
-# creates a column to show proportion of escorting events each individual had
-esc.events$prop.escorted <- esc.events$total.esc.events / esc.events$total.opportunities
-
-#removing BM111 as start daten = 0
-esc.events <- subset(esc.events, escort != "BM111")
-
-# checking all within the range of a proportion
-esc.events$prop.escorted > 1
-# fyi esc.events$prop.escorted[esc.events$prop.escorted > 1] # shows the results
-print(esc.events$prop.escorted < 0)
-
-group.comp$prop.esc.help.dates<-esc.events$prop.escorted[match(group.comp$indiv, esc.events$escort)]
-group.comp$esc.successes.dates<-esc.events$total.esc.events[match(group.comp$indiv, esc.events$escort)]
-group.comp$esc.opps.dates<-esc.events$total.opportunities[match(group.comp$indiv, esc.events$escort)]
-
-```
-
-## Escorting across all litter opportunities
-
-```{r escorting litters}
-# pulls over unique escort-litter combos from the original pupassoc dataset
-escort.litters <- unique(escort[, c("escort", "litter")])
-
-# counts how many unique litters each individual ever escorted
-escortlitters <- as.data.frame(table(escort.litters$escort)) # makes a new dataframe with unique escorts
-names(escortlitters) <- c("indiv", "litters.escorted") # adds the litters
-
-# brings over the first date for each litter, deleting duplicates
-litter.dates <- escort[!duplicated(escort$litter), c("litter", "daten")]
-
-# adds birth and em/death for each individual (NEED TO CHECK RESTARTS & NAMES THOUGH)
-escortlitters$start.date<-start.end$birth.daten[match(escortlitters$indiv, start.end$indiv)]
-escortlitters$end.date<-start.end$end.daten[match(escortlitters$indiv, start.end$indiv)]
-
-# total opportunities = total number of litters
-for (i in 1:nrow(escortlitters)) {
-  if (is.na(escortlitters$start.date[i]) | is.na(escortlitters$end.date[i])) { # check for NAs
-    escortlitters$total.opps[i] <- NA # this NA can also be changed to 0 if I don't want NAs
-  } else {
-    escortlitters$total.opps[i] <- length(litter.dates$litter[ # opps = all litters
-      litter.dates$daten >= (escortlitters$start.date[i] + 365) & # within an indiv's life past 1 year old
-        litter.dates$daten <= escortlitters$end.date[i]])
-  }
-} # had to add in the NA protection (thanks chatgpt...) because it was resulting in an error message
-
-# these two lines show where the problem is - seemingly some indivs missing start/ends
-which(is.na(escortlitters$start.date) | is.na(escortlitters$end.date))
-escortlitters[which(is.na(escortlitters$start.date) | is.na(escortlitters$end.date)), ]
-
-## assign 0 if NA opportunities
-escortlitters$total.opps[is.na(escortlitters$total.opps)] <- 0
-escortlitters$litters.escorted[is.na(escortlitters$litters.escorted)] <- 0
-
-# creates a column to show proportion of escorting events each individual had
-escortlitters$prop.litters.escorted <- escortlitters$litters.escorted / escortlitters$total.opps
-
-# merging total proportion of litters escorted, escorting successes, escorting opps/trials
-group.comp$prop.esc.help<-escortlitters$prop.litters.escorted[match(group.comp$indiv,escortlitters$indiv)]
-group.comp$esc.successes<-escortlitters$litters.escorted[match(group.comp$indiv,escortlitters$indiv)]
-group.comp$esc.opps.litters<-escortlitters$total.opps[match(group.comp$indiv,escortlitters$indiv)]
-
-```
-
-## Did you escort on this date?
-
-```{r}
-
-# for every indiv in escort litters
-# 
-
-
-```
-
-
-# Combined helping score
-```{r helping score}
-
-## assign 0 if NA opportunities
-# bs.opps.dates bs.opps.litters esc.opps.dates esc.opps
-group.comp$bs.opps.dates[is.na(group.comp$bs.opps.dates)] <- 0
-group.comp$bs.opps.litters[is.na(group.comp$bs.opps.litters)] <- 0
-group.comp$esc.opps.dates[is.na(group.comp$esc.opps.dates)] <- 0
-group.comp$esc.opps.litters[is.na(group.comp$esc.opps.litters)] <- 0
-
-# need to also assign 0 if had the opportunity to help but did not do so
-# opps.dates > 0 which filtres for indivs which did have the opportunity
-group.comp$prop.esc.help.dates[is.na(group.comp$prop.esc.help.dates)] <- 0
-group.comp$prop.bs.help.dates[is.na(group.comp$prop.bs.help.dates)] <- 0
-
-
-# combines escorting score and babysitting score to get mean helping 
-group.comp$helping <- (group.comp$prop.esc.help.dates + group.comp$prop.bs.help.dates) / 2 # helped on given days
-
-group.comp$helping.litters <- (group.comp$prop.esc.help + group.comp$prop.bs.help.litters) / 2 # helped for given litters
-
-```
-
-# Grooming score
-
-```{r grooming score}
-
-# load grooming data
-groom <- read.csv("C:/Users/kinyonga/Desktop/All Mongoose Files/Social networks and grooming/Intrasp grooming data/grooming data all dates.csv", header = TRUE, stringsAsFactors = FALSE)
-
-# add start, end and age to original dataset
-groom$start.dates <- start.end$birth.daten[match(groom$indiv, start.end$indiv)]
-groom$end.dates <- start.end$end.daten[match(groom$indiv, start.end$indiv)]
-groom$age <- groom$daten - groom$start.dates
-groom$sex <- group.comp$sex[match(groom$indiv, group.comp$indiv)]
-
-# now need to see how many of the unique grooming dates occur within an individual's life
-unique.groom.dates <- sort(unique(groom$daten)) # makes a list of the unique dates from original esc data
-for (i in 1:nrow(groom)) {
-                  groom$total.opportunities[i] <- length(
-                    unique.groom.dates[unique.groom.dates >= groom$start.dates[i] &
-                                 unique.groom.dates <= groom$end.dates[i]])
-}
-
-# filter to only scans where individual was present
-groom.present <- groom[groom$present == "1", ]
-
-# remove duplicates per session per individual
-groom.present.unique <- groom.present[!duplicated(groom.present[, c("indiv", "daten", "scan")]), ]
-
-# get the number of times (scans) an individual engaged in grooming (i.e. number of times grooming == 1)
-groom.events <- as.data.frame(table(groom.present$indiv[groom.present$grooming == 1]))
-names(groom.events) <- c("indiv", "total.grooming.events")
-
-# get the number of times an individual was present (i.e. present == 1 for a scan)
-groom.opps <- as.data.frame(table(groom$indiv[groom$present == 1]))
-names(groom.opps) <- c("indiv", "total.opportunities")
-
-# great grooming total opportunities, i.e. grooming / present
-groom.events$total.opportunities <- groom.opps$total.opportunities[match(groom.events$indiv, groom.opps$indiv)]
-
-# add birth and end dates
-groom.events$start.dates <- start.end$birth.daten[match(groom.events$indiv, start.end$indiv)]
-groom.events$end.dates <- start.end$end.daten[match(groom.events$indiv, start.end$indiv)]
-
-# groom.events$prop.grooming should be events/opps
-groom.events$prop.groomed <- groom.events$total.grooming.events / groom.events$total.opportunities
-
-# shouldn't be any proportions >1 or <0
-groom.events$prop.groomed > 1  # gives true or false
-groom.events$prop.groomed < 0  # 
-
-groom.events$prop.groomed[groom.events$prop.groomed > 1]  # shows the results
-groom.events$prop.groomed[groom.events$prop.groomed < 0]
-
-# add to group.comp
-group.comp$groom.score <- groom.events$prop.groomed[match(group.comp$indiv, groom.events$indiv)]
-
-group.comp$total.grooming.events <- groom.events$total.grooming.events[match(group.comp$indiv, groom.events$indiv)]
-
-group.comp$total.groom.opps <- groom.events$total.opportunities[match(group.comp$indiv, groom.events$indiv)]
-
-```
-
-# Bold and groom rankings
-
-```{r}
-
-group.comp <- group.comp %>%
-  mutate(boldness.rank = ifelse(prop.weighed > median(prop.weighed, na.rm = TRUE),
-                                 "high", "low"),
-         groom.rank = ifelse(groom.score > median(groom.score, na.rm = TRUE),
-                                 "high", "low"))
-
-```
-
-# Pup-escort relationship
-```{r}
-
-# join escort column
-group.comp <- group.comp %>%
-  left_join(escort %>% select(pup, escort, daten, strength, confidence), 
-            by = c("indiv" = "pup", "daten" = "daten"))
-
-# join escortee column AND its litter
-group.comp <- group.comp %>%
-  left_join(escort %>% select(pup, litter, escort, daten), 
-            by = c("indiv" = "escort", "daten" = "daten"),
-            suffix = c("", ".escorted"))
-
-# ok but now we need to assign "escort" for a specific date
-# based on whether or not you escorted an individual in a litter that ON THE SAME DATE has pups
-# so we need, on this date, does any indiv in litter.escorted also have age_category = pup
-# because that automatically selects I-escorted-a-little + other occasions pups were present
-
-# so need a col for litter.escorted.has.pups = 1 or O
-group.comp <- group.comp %>%
-  group_by(litter.escorted, daten) %>% # does a given litter on a given day
-  mutate(litter.escorted.has.pups = ifelse(pups.present == "yes", 1, 0)) %>% # have pups
-  ungroup()
-
-# create escorting status for a given DATE
-group.comp <- group.comp %>%
- mutate(escorting.status = case_when(
-   age <= 90 ~ "escortee", # all pups get escorted before the age of 3 months
-   !is.na(litter.escorted) & litter.escorted.has.pups == "1" ~ "escort"))
-
-test <- group.comp %>%
-  select(indiv, daten, litter.code, escort, pup.escorted, litter.escorted, litter.escorted.has.pups, escorting.status)
-
-
-
-
-```
-

@@ -1,0 +1,695 @@
+---
+title: "Short-term cleaning: eggsperiment"
+author: "Leela Channer"
+date: "2026-07-16"
+output: html_document
+---
+
+# Libraries needed
+```{r run libraries}
+
+library(knitr)
+library(dplyr)
+library(ggplot2)
+library(tidyverse)
+library(lme4)
+library(nasapower)
+library(glmmTMB)
+library(ggeffects)
+
+```
+
+# BORIS files
+*This is for the cleaning sessions on the dates of the eggsperiment.*
+```{r}
+eggs_file_list <- list.files(path = "C:/Users/kinyonga/Desktop/BORIS exports/BORIS observation exports - backed up 12-02-26/combined_eggsperiment", 
+                        pattern = "*.tsv", 
+                        full.names = TRUE)
+
+combined_data <- eggs_file_list %>%
+  lapply(function(file) {
+    read_tsv(file, col_types = cols(.default = "c"))
+  }) %>%
+  bind_rows() %>%
+  mutate(`Media duration (s)` = suppressWarnings(as.numeric(`Media duration (s)`)),
+    FPS = suppressWarnings(as.numeric(FPS)))
+
+# saves the dataset to R (to the working directory as path not specified) - then can download to laptop
+# write.csv(combined_data, "combined_data.csv", row.names = FALSE)
+
+```
+
+# Tidying up columns and date formats
+```{r tidying up columns and dates}
+
+# keep specific columns only
+eggs_cleaning <- combined_data %>%
+  dplyr::select("Observation id", "Observation date", "Observation duration", "Media duration (s)", "Subject", "Behavior", "Behavior type", "Time", "Comment")
+
+# change names of columns
+names(eggs_cleaning)[c(1, 2, 3, 4, 5, 6, 7, 8, 9)] <- c("observation.id", "daten", "observation.duration", "media.duration", "indiv", "behaviour", "behaviour.type", "time", "comment")
+
+# data format
+eggs_cleaning$daten <- as.POSIXct(eggs_cleaning$daten, format = "%Y-%m-%d %H:%M:%OS") # first to date-time
+eggs_cleaning$daten <- as.Date(eggs_cleaning$daten) # then date
+eggs_cleaning <- eggs_cleaning %>% # then daten
+  mutate(daten = as.numeric(as.Date(daten)) + 25569)
+
+eggs_cleaning$observation.duration <- as.numeric(eggs_cleaning$observation.duration)
+
+```
+
+## Fixing wrong names
+```{r}
+
+# renaming the individuals in each of the files I've loaded in
+eggs_cleaning$indiv[eggs_cleaning$indiv == "BM118"] <- "BM1118" # BM1118 is misnamed BM118
+eggs_cleaning$indiv[eggs_cleaning$indiv == "BM1126"] <- "BF1126"
+eggs_cleaning$indiv[eggs_cleaning$indiv == "BM1128"] <- "BF1128"
+eggs_cleaning$indiv[eggs_cleaning$indiv == "BF1131"] <- "BM1131"
+
+```
+
+# On-off times for each individual
+## Filter on-off behaviour
+```{r on-off durations}
+
+# filter just the On/Off behaviour
+# this also then excludes warthogs
+eggs_cleaning_onoff <- eggs_cleaning[eggs_cleaning$behaviour == "On/Off", ] 
+
+# make as numeric
+eggs_cleaning_onoff$observation.duration <- as.numeric(eggs_cleaning_onoff$observation.duration)
+eggs_cleaning_onoff$media.duration <- as.numeric(eggs_cleaning_onoff$media.duration)
+eggs_cleaning_onoff$time <- as.numeric(eggs_cleaning_onoff$time)
+```
+
+## Troubleshoot
+```{r diagnosing}
+
+# find rows which are not matching up start-stops
+eggs_cleaning_onoff %>%
+  group_by(indiv, observation.id) %>%
+  summarise(
+    n.rows    = n(),
+    n.starts  = sum(behaviour.type == "START"),
+    n.stops   = sum(behaviour.type == "STOP"),
+    n.other   = sum(!behaviour.type %in% c("START", "STOP")),  # anything unexpected
+    .groups   = "drop"
+  ) %>%
+  filter(n.starts != n.stops | n.other > 0) %>%
+  arrange(desc(n.other))
+
+# this shows 1 row with NA obs or ID
+# and indivs with mismatched start-stop numbers within an obs
+```
+
+### Remove NA
+```{r }
+# keep only rows which show both an indiv and an obs id next to a start/stop
+eggs_cleaning_onoff <- eggs_cleaning_onoff %>%
+  filter(!is.na(indiv), 
+         !is.na(observation.id),
+         behaviour.type %in% c("START", "STOP"))  
+
+# rerun the first section to check the NA has gone
+
+```
+
+# Create dataframe
+```{r }
+# create an empty data frame with cols for indiv, obs.id, total.dur
+results_eggs_cleaning <- data.frame(indiv = character(),
+                        observation.id = character(),
+                        indiv.session.duration = numeric(),
+               #         bout.number    = numeric(),
+                #        bout.duration  = numeric(),
+                 #       on.timecode    = numeric(),
+                 #       off.timecode   = numeric(),
+                        stringsAsFactors = FALSE)
+
+# get a list of unique indivs
+indivs <- unique(eggs_cleaning_onoff$indiv)
+
+for (s in indivs) { # loop over each indiv
+  sub_s <- eggs_cleaning_onoff[eggs_cleaning_onoff$indiv == s, ] # subset for a given indiv "s"
+  obs_ids <- unique(sub_s$observation.id)                          # get all observations for a given indiv
+
+  for (o in obs_ids) { # loop over each observation
+
+    sub_obs <- sub_s[sub_s$observation.id == o, ] # subset for a given observation "o"
+    sub_obs <- sub_obs[order(sub_obs$time), ]   # order observations by time
+    
+    on_times  <- sub_obs$time[seq(1, nrow(sub_obs), by = 2)] # pair by alternating on-off times     
+    off_times <- sub_obs$time[seq(2, nrow(sub_obs), by = 2)] # since this is ordered by indiv/obs, will always be on-off in a 1-2 sequence
+    
+    n <- min(length(on_times), length(off_times)) # get indiv duration per observation - first count number of on and off timecodes
+    bout.duration <- off_times - on_times         # get total duration per cleaning bout (can be many within a session)
+    indiv.session.duration <- sum(off_times - on_times) # then sum total off times, subtract total on times (ie summing all bouts)
+    
+    results_eggs_cleaning <- rbind(results_eggs_cleaning, # add to results_longterm dataframe
+                            data.frame(indiv = s,
+                                observation.id = o,
+                                indiv.session.duration = indiv.session.duration,
+                           #     bout.number    = seq(1, n),     # ID for each bout within session
+                          #      bout.duration  = bout.duration,
+                              #  on.timecode    = on_times, # start timecode
+                               # off.timecode   = off_times, # end timecode 
+                                stringsAsFactors = FALSE))
+  }
+  }
+
+# include daten in the results from the eggs_cleaning boris file
+# otherwise R doesn't know what to match up and creates totals per indiv rather than observation
+results_eggs_cleaning <- merge(results_eggs_cleaning,
+                 unique(eggs_cleaning_onoff[, c("indiv", "observation.id", "daten", "observation.duration")]),
+                 by = c("indiv", "observation.id"),
+                 all.x = TRUE)
+
+# add date column and remove NA date
+results_eggs_cleaning <- results_eggs_cleaning %>%
+  filter(!is.na(daten)) %>%
+  mutate(date = as.Date(daten, origin = "1899-12-30"))
+
+# check no indiv duration longer than an obs duration
+results_eggs_cleaning %>%
+  group_by(observation.id) %>%
+  select(indiv, observation.id, indiv.session.duration, observation.duration) %>%
+  filter(indiv.session.duration > observation.duration) %>%
+  ungroup()
+
+```
+
+# Life history data
+```{r indivs x obs}
+# need to create a grid of individuals for each obs to get presence/absence
+
+# get list of sessions for each date
+all_sessions <- results_eggs_cleaning %>%
+  distinct(daten, observation.id, observation.duration)
+
+# from group.comp.eggs, get list of indivs for each date + info
+individuals_per_date <- group.comp.eggs %>%
+  distinct(indiv, date, daten, age, sex, dob, em.or.death, 
+           age_category, mean.weight, prop.weighed, prop.bs.help.dates, prop.esc.help.dates, groom.score)
+
+# create grid of all individuals (and their info) with each observation
+all_combinations <- individuals_per_date %>%
+  left_join(all_sessions, by = "daten") # join sessions to indivs by date
+
+# remove days without observations, ie where observation.id has returned NA
+all_combinations <- all_combinations %>% drop_na(observation.id)
+
+# bring in the cleaning data
+cleaning_lh <- all_combinations %>% # start with the observations-individuals grid
+  left_join(results_eggs_cleaning %>%    # join in the cleaning data
+              select(indiv, observation.id, indiv.session.duration),
+            by = c("indiv", "observation.id"))
+
+```
+
+# Eggsperiment
+## Read treatment file
+*This is the list of individuals in the group and their treatment on given dates.*
+
+```{r}
+
+# get the eggsperiment data file
+treatment <- read.csv("C:/Users/kinyonga/Desktop/Leela/Long and short-term cleaning/eggsperiment dates.csv", header = T, stringsAsFactors = F)
+names(treatment)<-tolower(names(treatment)) # make all lower case
+names(treatment)[names(treatment) == 'subject'] <- 'indiv' # renames columns from subject to indiv
+
+```
+
+## Fix wrong names
+```{r} 
+
+# which indivs in results are not in treatment?
+setdiff(cleaning_lh$indiv, treatment$indiv)
+
+treatment$indiv[treatment$indiv == "BM1128"] <- "BF1128"
+treatment$indiv[treatment$indiv == "BM1126"] <- "BF1126" 
+treatment$indiv[treatment$indiv == "BF1131"] <- "BM1131" # a male according to database
+treatment$indiv[treatment$indiv == "BM118"] <- "BM1118" # BM1118 is misnamed BM118
+
+```
+
+## Treatment levels
+```{r}
+
+treatment <- treatment %>%
+  mutate(treat_type = case_when(
+    treatment == "control" ~ "control",
+    fed_y_n == "yes" ~ "feed_yes",
+    fed_y_n == "no" & treatment == "feed" ~ "feed_no"))
+  
+```
+
+## Merge eggs
+```{r }
+
+# check dates
+str(treatment)
+str(results_eggs_cleaning)
+
+# fix dates
+treatment <- treatment %>%
+  mutate(date = as.Date(daten, origin = "1899-12-30"))
+
+# numeric 
+results_eggs_cleaning$daten <- as.numeric(results_eggs_cleaning$daten)
+
+# merge
+eggs_cleaning_lh <- cleaning_lh %>%
+  left_join(treatment, by = c("date", "daten", "indiv")) %>%
+  filter(!is.na(treatment))
+
+# check that all indivs are the same between new dataset and original treatment file
+setdiff(eggs_cleaning_lh$indiv, treatment$indiv)
+
+# should have each indiv for each obs
+# calculate total indivs, total obs
+# compare with number rows (4580)
+
+n_distinct(eggs_cleaning_lh$indiv) # 44 indivs
+n_distinct(eggs_cleaning_lh$observation.id) # 97 obs
+n_distinct(eggs_cleaning_lh$date) # 28 dates
+
+```
+
+## Remove zombies and pups
+```{r}
+# uknowns, stray warthogs, pups, no end date
+
+eggs_cleaning_lh <- eggs_cleaning_lh %>%
+  filter(! indiv %in% c("UN1", "UN2", "UM1", "WMS2", "BF1151", "BF1149", "BM1150", "BM1152",
+                        "BF1008", "BM998", "BM999", "BM981")) 
+
+# exclude indivs which were less than 3 months old
+eggs_cleaning_lh <- eggs_cleaning_lh %>%
+  filter(!age < 90)
+
+```
+
+# Engagement
+## Session level
+*One row per individual, per session.*
+```{r group.comp.eggs}
+
+session_level_cleaning_eggs <- eggs_cleaning_lh %>%
+  mutate(indiv.session.duration = replace_na(indiv.session.duration, 0),  # add zeros if didn't clean in a session
+         engagement             = ifelse(indiv.session.duration > 0, 1, 0))
+
+# then add total and other cleaners
+other_mongooses_cleaning_eggs <- session_level_cleaning_eggs %>%
+  filter(indiv.session.duration > 0) %>%  # only those who actually cleaned
+  group_by(daten, observation.id) %>%
+  summarise(total.cleaners = n_distinct(indiv),
+    .groups = 'drop') 
+
+# merge into cleaning_longterm
+session_level_cleaning_eggs <- session_level_cleaning_eggs %>%
+  left_join(other_mongooses_cleaning_eggs, by = c("daten", "observation.id")) %>%
+  mutate(other.cleaners = total.cleaners - engagement) # excluding if someone engaged in that session
+  
+# obs dur scaled
+session_level_cleaning_eggs$obs.dur.scaled <- scale(session_level_cleaning_eggs$observation.duration)
+
+# rename group column
+session_level_cleaning_eggs <- session_level_cleaning_eggs %>%
+   rename(group1or2 = group)
+
+# double check any weird dates - anything in group.comp.eggs but not in eggs_cleaning_lh?
+group.comp.eggs %>%
+  distinct(daten) %>%
+  anti_join(session_level_cleaning_eggs %>% distinct(daten), by = "daten")
+# just the ones which returned NA above
+
+```
+
+## Daily level
+*One row per individual, per day.*
+```{r}
+
+daily_level_cleaning_eggs <- session_level_cleaning_eggs %>%
+  group_by(indiv, daten, treatment, group1or2, fed_y_n, sex, age) %>% 
+  summarise(opportunities = n_distinct(observation.id),
+            successes        = sum(engagement),
+            fails            = opportunities - successes,
+            engagement.daily = as.numeric(sum(engagement) > 0),
+            mean.cleaners    = mean(other.cleaners),
+            sum.observation.duration = sum(observation.duration),
+            sum.indiv.daily.duration = sum(indiv.session.duration),
+            .groups = "drop")
+
+# scaling
+daily_level_cleaning_eggs$sum.obs.dur.scaled <- scale(daily_level_cleaning_eggs$sum.observation.duration)
+daily_level_cleaning_eggs$sum.indiv.daily.dur.scaled <- scale(daily_level_cleaning_eggs$sum.indiv.daily.duration)
+daily_level_cleaning_eggs$age.scaled <- scale(daily_level_cleaning_eggs$age)
+
+```
+
+## Baseline cleaning score
+```{r}
+
+# baseline cleaning = cleaning on control days
+eggs_cleaning_lh <- session_level_cleaning_eggs %>%
+ group_by(indiv) %>%
+  mutate(baseline.control.cleaning = mean(engagement[treatment == "control"])) %>% # continuous
+    ungroup() %>%
+  mutate(high.low.cleaner = ifelse(baseline.control.cleaning > median(baseline.control.cleaning),
+                                 "high", "low")) # categorical
+
+median(session_level_cleaning_eggs$baseline.control.cleaning) # median = 11 % engagement
+range(session_level_cleaning_eggs$baseline.control.cleaning) # range: 1% to 32%
+
+
+```
+
+# Scale age
+```{r}
+session_level_cleaning_eggs$age_scaled <- scale(session_level_cleaning_eggs$age)
+daily_level_cleaning_eggs$age_scaled <- scale(daily_level_cleaning_eggs$age)
+
+```
+
+# Model: engagement
+## Session
+```{r}
+
+# Do mongooses engage more in a given session when fed eggs that morning?
+# (all had equal opportunity)
+clean_eggs_feed_control <- glmmTMB(engagement ~ fed_y_n + age_scaled + sex + other.cleaners + treatment + group1or2 +
+                           obs.dur.scaled + (1 + fed_y_n | indiv),
+                           family = binomial, 
+                           data = session_level_cleaning_eggs)
+summary(clean_eggs_feed_control)
+
+# ICC?
+library(performance)
+icc(clean_eggs_feed_control)  
+
+
+```
+
+## Daily
+```{r}
+
+# Does being fed eggs in the morning predict whether a mongoose engages in cleaning at all that day?
+daily_eggs <- glmmTMB(engagement.daily ~ fed_y_n + age.scaled + sex + mean.cleaners + group1or2 + treatment +
+                        sum.obs.dur.scaled + (1 + fed_y_n | indiv), # + (1 | daten),
+                          family = binomial, 
+                          data = daily_level_cleaning_eggs)
+summary(daily_eggs)
+
+# Does being fed eggs affect the number of sessions a mongoose engages in on a given day?
+daily_eggs_sessions <- glmmTMB(cbind(successes, fails) ~ fed_y_n + age.scaled + sex + mean.cleaners + group1or2 + treatment +
+                        sum.obs.dur.scaled + opportunities + (1 | indiv),
+                          family = binomial, 
+                          data = daily_level_cleaning_eggs)
+summary(daily_eggs_sessions)
+
+```
+
+# Model: duration
+
+```{r}
+
+# subset to engagement = yes 
+# session level
+session_level_cleaning_eggs_duration <- session_level_cleaning_eggs %>%
+  filter(engagement == 1) %>%
+  filter(indiv.session.duration > 1.1) # to exclude indivs which only had engagement
+
+# daily level
+daily_level_cleaning_eggs_duration <- daily_level_cleaning_eggs %>%
+  filter(engagement.daily == 1) %>%
+  filter(indiv.session.duration > 1.1) # to exclude indivs which only had engagement
+
+
+# Does being fed eggs in the morning predict the length of engagement in a given cleaning session?
+# offset by length of session
+eggs_duration <- glmmTMB(indiv.session.duration ~ fed_y_n + age_scaled + sex + other.cleaners + treatment +
+                         group1or2 + offset(log(observation.duration)) + (1 | indiv),
+                         family = Gamma(link = "log"), 
+                         data = session_level_cleaning_eggs_duration)
+summary(eggs_duration)
+
+# Does being fed eggs in the morning predict time spent cleaning across the day?
+# offset by length of session
+eggs_duration_day <- glmmTMB(sum.indiv.daily.dur.scaled ~ fed_y_n + age_scaled + sex + mean.cleaners + treatment +
+                         group1or2 + offset(log(sum.obs.dur.scaled)) + (1 | indiv),
+                         family = Gamma(link = "log"), 
+                         data = daily_level_cleaning_eggs_duration)
+summary(eggs_duration_day)
+
+# Are there more cleaners in longer sessions?
+session_duration <- glmmTMB(total.cleaners ~ observation.duration,
+                             family = Gamma(link = "log"), 
+                                    data = session_level_cleaning_eggs_duration)
+summary(session_duration)
+
+```
+
+
+# T-test
+```{r}
+
+ttest <- season_egg_consistency %>%
+  select(engagement.eggs, engagement.noeggs) %>%
+  filter(!is.na(engagement.eggs))
+
+t.test(ttest$engagement.eggs, ttest$engagement.noeggs, paired = TRUE)
+
+```
+
+# Control days
+```{r}
+
+# what do we want here
+# to make sure there is no change in control-day-cleaning with date
+
+# add "day of experiment"
+eggs_cleaning_lh$exp.day <- as.numeric(factor(eggs_cleaning_lh$daten.x))
+
+# subset to control days
+eggs_control <- eggs_cleaning_lh %>%
+  filter(treatment == "control")
+
+control_cleaning <- glmmTMB(engagement ~ exp.day + age_scaled + sex + total.cleaners + (1 | indiv),
+                            family = binomial, 
+                            data = eggs_control)
+summary(control_cleaning) 
+
+# duration
+eggs_control_dur <- eggs_control %>%
+  filter(indiv.session.duration > 0)
+
+control_cleaning_dur <- glmmTMB(indiv.session.duration ~ exp.day + age_scaled + sex + total.cleaners +
+                            offset(log(observation.duration)) + (1 | indiv),
+                            family = Gamma(link = "log"), 
+                            data = eggs_control_dur)
+summary(control_cleaning_dur) # no relationship between duration and day
+
+```
+
+
+
+# Lazing
+```{r lazing}
+
+lazing <- read.csv("C:/Users/kinyonga/Desktop/All Mongoose Files/Uganda May 2025/data collection/lazing for analysis.csv", header = T, stringsAsFactors = F)
+
+info_to_join <- eggs_cleaning_lh %>%
+  group_by(indiv) %>%
+  summarise(age = first(age),
+            sex = first(sex),
+            .groups = "drop")
+
+lazing_data <- lazing %>%
+  left_join(info_to_join, by = c("indiv"))
+
+lazing_fed <- glmmTMB(lazing ~ fed + age + sex + treatment + (1 | indiv) + (1 | daten),
+                      family = binomial,
+                      data = lazing_data)
+summary(lazing_fed)
+# no effect of being fed
+
+```
+
+
+# The orange and blue graph
+## Get the random effects
+```{r}
+
+library(marginaleffects)
+
+# Step 1: Extract random effects
+random_effects <- ranef(clean_eggs_feed_control_daily)$cond$indiv
+random_effects$indiv <- rownames(random_effects)
+
+names(random_effects)[names(random_effects) == "(Intercept)"] <- "baseline_cleaning"
+
+# Step 2: Add metadata
+indiv_metadata <- eggs_cleaning_lh %>%
+  group_by(indiv) %>%
+  summarise(sex = first(sex),
+            age = first(age),
+            baseline.control.cleaning = first(baseline.control.cleaning),
+            .groups = "drop")
+
+random_effects <- random_effects %>%
+  left_join(indiv_metadata, by = "indiv")
+
+# Step 3: Define high/low baseline
+random_effects <- random_effects %>%
+  mutate(baseline_group = ifelse(baseline.control.cleaning > median(baseline.control.cleaning),
+                                 "High baseline",
+                                 "Low baseline"))
+
+# Step 4: Create prediction dataset
+pred_data <- expand_grid(
+  fed_y_n = c("no", "yes"),
+  age_scaled = 0,
+  sex = "F",
+  treatment = "control",
+  total.cleaners = median(eggs_cleaning_lh$total.cleaners.x, na.rm = TRUE),
+  observation.duration = median(eggs_cleaning_lh$observation.duration, na.rm = TRUE),
+  indiv = unique(random_effects$indiv)
+)
+
+# Step 5: Get predictions
+preds <- predictions(clean_eggs_feed_control_daily, newdata = pred_data, re.form = NULL)
+preds_df <- as.data.frame(preds) %>%
+  left_join(random_effects[, c("indiv", "baseline_group")], by = "indiv")
+
+# Step 6: Plot
+ggplot(preds_df, aes(x = reorder(indiv, estimate),
+                     y = estimate,
+                     fill = fed_y_n)) +
+  geom_col(position = position_dodge(width = 0.7), width = 0.6) +
+  facet_wrap(~baseline_group) +
+  coord_flip() +
+  scale_fill_manual(values = c("yes" = "#E07B39", "no" = "#5B8DB8"),
+                    labels = c("yes" = "Fed", "no" = "Not fed")) +
+  scale_y_continuous(limits = c(0, 1), 
+                     labels = scales::percent_format(accuracy = 1)) +
+  labs(title = "Individual Cleaning Engagement When Fed vs Unfed",
+       subtitle = "Faceted by baseline cleaning tendency (control days)",
+       x = "Individual",
+       y = "Predicted Engagement Rate",
+       fill = "Fed?") +
+  theme_minimal(base_size = 11) +
+  theme(panel.grid.major.y = element_blank(),
+        axis.text.y = element_text(size = 7))
+
+```
+
+
+### Plot them - original
+```{r}
+
+library(ggeffects)
+library(lattice) 
+
+# define high/low baseline using median split of the random intercepts
+random_effects <- random_effects %>%
+  mutate(baseline_group = ifelse(baseline_cleaning > median(baseline_cleaning), 
+                                 "High baseline", 
+                                 "Low baseline"))
+
+# population average fed effect for the blue reference line
+pop_avg_fed <- fixef(eggy_clean)$cond["fed_y_nyes"]
+
+# plot
+ggplot(random_effects, aes(x = reorder(indiv),
+                           y = individual_fed_effect,
+                           fill = baseline_group)) +
+  geom_col() +
+#  geom_hline(yintercept = 0, 
+#             linetype = "dashed", colour = "red") +
+#  geom_hline(yintercept = pop_avg_fed,
+#             linetype = "dashed", colour = "blue", alpha = 0.7) +
+  # annotate("text", x = 1, y = pop_avg_fed, 
+  #         label = "Population average", 
+  #         hjust = -0.1, vjust = -0.5, 
+  #         colour = "blue", size = 3) +
+  coord_flip() +
+  scale_fill_manual(values = c("High baseline" = "#E07B39", 
+                               "Low baseline"  = "#5B8DB8")) +
+  scale_y_continuous(labels = scales::number_format(accuracy = 0.01)) +
+  labs(
+       title = "Individual Responses to Being Fed",
+    #   subtitle = "Red line = no effect | Blue line = population average\nOrdered by strength of response to eggs",
+       x = "Individual",
+       y = "Effect of Being Fed on Cleaning Engagement (log-odds)",
+       fill = "Baseline cleaner") +
+  theme_minimal(base_size = 12) +
+  theme(panel.grid.major.y = element_blank(),
+        panel.grid.minor    = element_blank(),
+        axis.text.y         = element_text(size = 8))
+
+```
+
+
+# Consistent cleaners
+```{r}
+
+consistent_engage_suppfeed <- eggs_cleaning_lh %>%
+  filter(! indiv %in% c("BF1008", "BM998", "BM999", "BM981")) %>%
+  filter(!is.na(observation.id)) %>%
+  group_by(indiv) %>%
+  summarise(mean.overall.engagement.eggs = mean(engagement),
+            engagement.eggs              = mean(engagement[fed_y_n == "yes"]),
+            engagement.noeggs            = mean(engagement[fed_y_n == "no"])) %>%
+  mutate(engagement.eggs   = replace_na(engagement.eggs, 0),
+         engagement.noeggs = replace_na(engagement.noeggs, 0))
+
+consistent_engage_suppfeed <- consistent_engage_suppfeed %>%
+        mutate(high.low.cleaner.eggs = ifelse(mean.overall.engagement.eggs >
+                                                median(mean.overall.engagement.eggs), "high", "low"),
+                high.low.eggs = ifelse(engagement.eggs > median(engagement.eggs), "high", "low"),
+                high.low.noeggs = ifelse(engagement.noeggs > median(engagement.noeggs), "high", "low"))
+
+
+```
+
+## Model consistency
+*Need to run "Consistent cleaners" in All cleaning.Rmd first.*
+```{r }
+
+# are individual consistent within themselves across eggs and no eggs?
+# model cleaning_eggs ~ cleaning_noeggs
+
+eggs_cleaners <- glmmTMB(engagement.eggs ~ engagement.noeggs,
+                             family = ordbeta(link = "logit"),
+                             data = season_egg_consistency)
+summary(eggs_cleaners)                             
+
+plot(engagement.eggs ~ engagement.noeggs, data = season_egg_consistency) 
+
+# then want to bring in whether high or low cleaner, based on engagement when fed = no
+
+eggs_cleaners <- glmmTMB(engagement.eggs ~ engagement.noeggs + (1 | indiv),
+                             family = ordbeta(link = "logit"),
+                             data = consistent_engage_suppfeed)
+summary(eggs_cleaners)                             
+
+plot(engagement.eggs ~ engagement.noeggs, data = consistent_engage_suppfeed) 
+
+```
+
+## Plot consistency
+```{r}
+
+par(bty = "L", mar = c(4, 4, 1, 1) + 2.5)
+plot(engagement.eggs ~ engagement.noeggs, data = season_egg_consistency, 
+     pch = 19, col = "#f2c45f", 
+     xlab = "Cleaning when eggs", ylab = "Cleaning when no eggs",
+     cex.lab = 1.4)
+abline(seasonal_cleaners)
+# sig pos correl - you clean consistently across seasons
+
+
+```
+

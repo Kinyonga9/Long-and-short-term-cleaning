@@ -22,7 +22,7 @@ library(ggeffects)
 # BORIS files
 *This is for the cleaning sessions on the dates of the eggsperiment.*
 ```{r}
-eggs_file_list <- list.files(path = "C:/Users/kinyonga/Desktop/BORIS exports/BORIS observation exports - backed up 12-02-26/combined_eggsperiment", 
+eggs_file_list <- list.files(path = "C:\\Users\\kinyonga\\Desktop\\BORIS exports\\boris_eggs", 
                         pattern = "*.tsv", 
                         full.names = TRUE)
 
@@ -426,7 +426,6 @@ daily_level_cleaning_eggs_duration <- daily_level_cleaning_eggs %>%
   filter(engagement.daily == 1) %>%
   filter(indiv.session.duration > 1.1) # to exclude indivs which only had engagement
 
-
 # Does being fed eggs in the morning predict the length of engagement in a given cleaning session?
 # offset by length of session
 eggs_duration <- glmmTMB(indiv.session.duration ~ fed_y_n + age_scaled + sex + other.cleaners + treatment +
@@ -437,8 +436,8 @@ summary(eggs_duration)
 
 # Does being fed eggs in the morning predict time spent cleaning across the day?
 # offset by length of session
-eggs_duration_day <- glmmTMB(sum.indiv.daily.dur.scaled ~ fed_y_n + age_scaled + sex + mean.cleaners + treatment +
-                         group1or2 + offset(log(sum.obs.dur.scaled)) + (1 | indiv),
+eggs_duration_day <- glmmTMB(sum.indiv.daily.duration ~ fed_y_n + age_scaled + sex + 
+                               mean.cleaners + treatment + group1or2 + offset(log(sum.observation.duration)) + (1 | indiv),
                          family = Gamma(link = "log"), 
                          data = daily_level_cleaning_eggs_duration)
 summary(eggs_duration_day)

@@ -207,6 +207,12 @@ dates_list <- c(
   "01/06/2025",
   "01/01/2026")
 
+dates_list <- c(
+  "01/04/2024",
+  "01/05/2024",
+  "01/11/2025",
+  "01/12/2025")
+
 # convert to date format
 dates_posix <- as.Date(dates_list, format = "%d/%m/%Y")
 
@@ -216,6 +222,7 @@ daten_vals  <- as.numeric(dates_posix) + 25569  # converts R date origin (1970) 
 # create the data frame of dates, per pack
 # list of packs
 unique(lh$pack)
+lh$pack <- "1B"
 
 # packs
 packs <- c("1U", "1X", "1B", "1R", "44", "1W", "1V", "43", "45", "36", "40", "42", "41", "39", "38", "1T", "33", " 1R"," 38","37", "1S", " 33","7A", "1H", "19", "35",
@@ -590,17 +597,17 @@ group.comp.all.packs %>%
 
 # data on all packs for Jan 2026
 
-View(group.comp.all.packs %>%
-  distinct(date, pack, pack.size.adults) %>% # get unique by pack, date, pack size
-  filter(date == "2026-01-01") %>%
-  group_by(pack) %>%
-  summarise(
-    mean.pack.size = mean(pack.size.adults, na.rm = TRUE),
+#View(group.comp.all.packs %>%
+#  distinct(date, pack, pack.size.adults) %>% # get unique by pack, date, pack size
+#  filter(date == "2026-01-01") %>%
+#  group_by(pack) %>%
+#  summarise(
+#    mean.pack.size = mean(pack.size.adults, na.rm = TRUE),
 #     se_pack_size   = sd(pack.size.adults, na.rm = TRUE) / sqrt(n),
 #    sd_pack_size   = sd(pack.size.adults),
-    min.adults = min(pack.size.adults),
-    max.adults = max(pack.size.adults)
-  ))
+#    min.adults = min(pack.size.adults),
+#    max.adults = max(pack.size.adults)))
+
 ```
 
 # Get mean weight for last 30 days
@@ -1110,6 +1117,10 @@ group.comp <- group.comp %>%
 group.comp <- group.comp %>%
   mutate(boldness.ranked = ntile(prop.weighed, 5))
 
+
+library(readr)
+write_csv(group.comp, "C:\\Users\\kinyonga\\Desktop\\All Mongoose Files\\group.comp.boris.csv")
+
 ```
 
 # Reproductive stage
@@ -1180,8 +1191,21 @@ lh_oestrus <- lh %>%
 # with the oestrus start/end dates OF THE NEXT LITTER
 # need to be matched up fuzzily
 
-library(fuzzyjoin)
+table(lengths(lh_oestrus$SOES))   # should be all 1s
 
+lh_oestrus %>%
+  filter(lengths(SOES) > 1) %>%
+  mutate(n.dates = lengths(SOES)) 
+# some twos... 
+
+library(tidyr)
+lh_oestrus <- lh_oestrus %>%
+  unnest_longer(SOES) %>%
+  unnest_longer(EOES)
+  # unnest_longer takes the list column and makes one row per element
+# so takes each row that returned a 2 and makes one row each, so 2 rows becomes 4
+
+library(fuzzyjoin)
 lh_oestrus_births <- lh_births2 %>%
   fuzzy_left_join(lh_oestrus,
                   by = c("litter" = "litter_clean", # this is what it matches on correctly
@@ -1189,7 +1213,7 @@ lh_oestrus_births <- lh_births2 %>%
                   match_fun = list(`==`, `<=`)) %>% # this means that it HAS to == litter
                   # but start oestrus date can be before or on the birth date
   group_by(indiv, BIRTH) %>% # for each indiv/litter start date
-  slice_max(SOES, n = 1) %>% # choose only the latest (max) SOES date
+  slice_max(SOES, n = 1, with_ties = FALSE) %>% # choose only the latest (max) SOES date
   ungroup()
 
 # ok so now we have 

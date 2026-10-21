@@ -3,6 +3,8 @@ title: "Individual differences"
 author: Leela Channer
 date: 27/07/2026
 output: html_notebook
+editor_options: 
+  chunk_output_type: console
 ---
 Everything should be in group comp?
 So theoretically just run the model... 
@@ -227,11 +229,11 @@ rpt(cbind(weighing.successes, weighing.fails) ~ age_point + (1 | indiv),
 
 # then I need to expand so each indiv for each date
 # get unique indivs
-unique_clean_indivs <- all_cleaning_lh %>%
+unique_clean_indivs <- session_level_cleaning %>%
   distinct(indiv)
 
 # unique dates
-unique_clean_dates <- all_cleaning_lh %>%
+unique_clean_dates <- session_level_cleaning %>%
   distinct(daten)
 
 # expand grid
@@ -393,7 +395,8 @@ all_cleaning_lh$age.scaled <- scale(all_cleaning_lh$age)
 # les bases
 indiv_diff_eng <- glmmTMB(engagement ~ sex + age + weight.residual + prop.weighed +
                           groom.score + prop.esc.help.dates + prop.bs.help.dates +
-                            precip_sum_6mnth_scale + precip_sum_30d_scale + (1 | indiv) + (1 | daten),
+                          #  precip_sum_6mnth_scale + precip_sum_30d_scale + 
+                            (1 | indiv) + (1 | daten),
                           family = binomial,
                           data = session_level_cleaning)
 summary(indiv_diff_eng)
@@ -483,6 +486,64 @@ indiv_diff_dur <- glmmTMB(prop.duration ~ sex + age + mean.weight +
 summary(indiv_diff_dur)
 
 ```
+
+# Indiv diffs plot
+## Most frequent cleaners
+```{r}
+
+library(dplyr)
+library(ggplot2)
+
+re <- as.data.frame(ranef(indiv_diff_eng)) %>%
+  filter(grpvar == "indiv") %>%
+  mutate(lower = condval - 1.96 * condsd,
+         upper = condval + 1.96 * condsd,
+         grp   = reorder(grp, condval))
+
+ggplot(re, aes(x = grp, y = condval)) +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  geom_pointrange(aes(ymin = lower, ymax = upper), size = 0.3) +
+  coord_flip() +
+  labs(x = "Individual", y = "Deviation from average (log-odds)",
+       title = "Individual differences in cleaning engagement") +
+  theme_minimal()
+
+### funnel plot
+
+ind_summary <- session_level_cleaning %>%
+  group_by(indiv) %>%
+  summarise(n = n(), k = sum(engagement), p = k / n, .groups = "drop")
+
+p_bar <- sum(ind_summary$k) / sum(ind_summary$n)
+
+funnel <- data.frame(n = seq(min(ind_summary$n), max(ind_summary$n), length.out = 200)) %>%
+  mutate(lo95 = p_bar - 1.96 * sqrt(p_bar * (1 - p_bar) / n),
+         hi95 = p_bar + 1.96 * sqrt(p_bar * (1 - p_bar) / n),
+         lo99 = p_bar - 3.09 * sqrt(p_bar * (1 - p_bar) / n),
+         hi99 = p_bar + 3.09 * sqrt(p_bar * (1 - p_bar) / n))
+
+ggplot() +
+  geom_line(data = funnel, aes(n, lo95), linetype = "dashed") +
+  geom_line(data = funnel, aes(n, hi95), linetype = "dashed") +
+  geom_line(data = funnel, aes(n, lo99)) +
+  geom_line(data = funnel, aes(n, hi99)) +
+  geom_hline(yintercept = p_bar, colour = "red") +
+  geom_point(data = ind_summary, aes(n, p), alpha = 0.7) +
+  labs(x = "Number of sessions", y = "Proportion of sessions with engagement") +
+  theme_minimal()
+
+
+```
+
+## Within individual variation
+```{r}
+
+# needs to be continuous??
+
+
+
+```
+
 
 # Learning model
 ## Pup assoc
